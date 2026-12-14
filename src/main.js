@@ -54,7 +54,7 @@ document.addEventListener('pointerlockchange', () => { if (!document.pointerLock
   }
   window.KIT = { net, game, input, quality, physics, lobby, settings, hud, CONFIG }; // for the console and the headless tests
   // the prompts change with the device in use: keys, controller buttons or touch labels
-  const hints = () => { hint.innerHTML = game.hints ? game.hints() : ''; hint.classList.remove('ax-dim'); void hint.offsetWidth; hint.classList.add('ax-dim'); }; // shown bright, then they step back game.onHints = hints;
+  const hints = () => { hint.innerHTML = game.hints ? game.hints() : ''; hint.classList.remove('ax-dim'); void hint.offsetWidth; hint.classList.add('ax-dim'); }; game.onHints = hints; // shown bright, then they step back
   input.onDevice(hints); hints();
   let last = performance.now();
   const frame = now => {

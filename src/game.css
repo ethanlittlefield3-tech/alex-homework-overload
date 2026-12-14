@@ -38,3 +38,5 @@ body[data-role="toy"] #nk-touch .tb[data-act="light"], body[data-role="toy"] #nk
 body:not([data-device="touch"]) #nk-hudkit .nk-bars { bottom: calc(max(12px, env(safe-area-inset-bottom)) + 44px); }
 #ax-note { position: fixed; left: 50%; bottom: 22%; transform: translateX(-50%); z-index: 6; background: rgba(14, 21, 18, .6); border-radius: 10px; padding: 6px 14px; font-size: 14px; color: #edf3ea; pointer-events: none; opacity: 0; transition: opacity .4s; max-width: 86vw; text-align: center; }
 #ax-note.on { opacity: 1; }
+/* the list of controls is long: on a narrow window it wraps instead of running off both sides */
+#nk-hud { max-width: 94vw; white-space: normal; text-align: center; line-height: 1.7; box-sizing: border-box; width: max-content; }

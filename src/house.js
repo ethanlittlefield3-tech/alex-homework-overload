@@ -24,7 +24,7 @@ const CELL = 2;
 // every room, for the HUD's "where am I" and for spawning: [name, floor, x0, x1, z0, z1, y0, y1]
 export const ROOMS = [
   ['The hideout', 'Basement', -68, -44, 24, 48, Y.BF, Y.GS[0]],
-  ['Basement', 'Basement', -68, 68, -48, 48, Y.BF, Y.GS[0]],
+  ['Main room', 'Basement', -68, 68, -48, 48, Y.BF, Y.GS[0]],
   ['Living room', 'Ground floor', -68, -14, -48, 10, 0, 25],
   ['Dining room', 'Ground floor', -68, -14, 11.5, 48, 0, 25],
   ['Hall', 'Ground floor', -12.5, 12.5, -48, 48, 0, 25],

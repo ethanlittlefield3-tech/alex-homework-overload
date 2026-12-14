@@ -24,7 +24,8 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const SLOW = Math.max(1, +process.env.TEST_SLOW || 1);
 const errors = [];
 async function open(name, url, ctxOpts = {}, init) {
-  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, ...ctxOpts });
+  // a small window each: seven software-drawn pages share one machine, and a CI runner has been seen to draw them at a frame every 4 s at 960 x 540
+  const ctx = await browser.newContext({ viewport: { width: 640, height: 360 }, ...ctxOpts });
   // Low quality on every test page: seven software-rendered pages on one machine is a lot
   await ctx.addInitScript(() => { if (!localStorage.getItem('nk-quality')) localStorage.setItem('nk-quality', 'low'); });
   if (init) await ctx.addInitScript(init);
@@ -37,7 +38,7 @@ async function open(name, url, ctxOpts = {}, init) {
 // at a few frames a second, waiting for a button to sit still can take longer than the click is worth
 const CLICK = { force: true, timeout: 30000 * SLOW };
 const kit = (page, fn, arg) => page.evaluate(fn, arg);
-const waitFor = async (page, fn, arg, ms = 45000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 200 }); return true; } catch { return false; } };
+const waitFor = async (page, fn, arg, ms = 90000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 200 }); return true; } catch { return false; } };
 
 try {
   // ---- host and 6 friends ----
@@ -153,7 +154,7 @@ try {
   const tryHub = async (p, x) => {
     await kit(p, x => { KIT.game.me.teleport(x, -25.8, 35.2); KIT.game.yaw = Math.PI / 2; }, x); await p.waitForTimeout(800 * SLOW); await p.bringToFront();
     await kit(p, () => { KIT.game._t0 = KIT.game.t; }); await p.keyboard.down('KeyW');
-    await waitFor(p, () => KIT.game.me.feet().x < -46 || KIT.game.t - KIT.game._t0 > 12 / (KIT.game.role === 'alex' ? 11 : 4.6) + 0.5, null, 30000);
+    await waitFor(p, () => KIT.game.me.feet().x < -46 || KIT.game.t - KIT.game._t0 > 12 / (KIT.game.role === 'alex' ? 11 : 4.6) + 0.5, null, 120000); // the game's clock decides, however slowly the machine draws
     await p.keyboard.up('KeyW'); return kit(p, () => KIT.game.me.feet().x);
   };
   const toyX = await tryHub(toy, -39);
@@ -171,6 +172,8 @@ try {
   // ---- HUD, settings, pause ----
   const hudOk = await Promise.all(all.map(p => kit(p, () => !document.getElementById('nk-hudkit').classList.contains('hide') && /·/.test(document.getElementById('ax-room').textContent))));
   ok('Every player sees the HUD and which room they are in', hudOk.every(Boolean), hudOk.map(Number).join(''));
+  const hintOf = p => kit(p, () => document.getElementById('nk-hud').textContent), hA = await hintOf(f1), hT = await hintOf(host);
+  ok('The line of controls is ALEX\'s for ALEX (grab, stomp, yell) and a toy\'s for a toy (freeze, sneak)', /grab/.test(hA) && /stomp/.test(hA) && /yell/.test(hA) && !/freeze/.test(hA) && /freeze/.test(hT) && /sneak/.test(hT) && !/stomp/.test(hT));
   const f4 = friends[3]; await f4.bringToFront(); await f4.keyboard.press('Escape');
   ok('Esc opens the pause menu', await waitFor(f4, () => !document.getElementById('nk-pause').classList.contains('hide'), null, 10000));
   await f4.click('#nk-psettings', CLICK);
