@@ -85,11 +85,12 @@ try {
   await kit(toy, () => { KIT.game.me.teleport(-40, 28.9, -30); KIT.game.yaw = 0; });
   await toy.waitForTimeout(800 * SLOW);
   const before = await seen(toyId), own0 = await own(toy); await toy.bringToFront(); await toy.keyboard.down('KeyW');
-  await waitFor(toy, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 1.5; }, own0);
+  const walked = await waitFor(toy, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 1.5; }, own0, 20000);
+  const why = walked ? '' : await kit(toy, () => { const f = KIT.game.me.feet(), a = document.activeElement; return JSON.stringify({ keys: [...KIT.input._keys], dev: KIT.input.device, focus: document.hasFocus(), hidden: document.hidden, active: a && (a.id || a.tagName), feet: [f.x, f.y, f.z].map(v => +v.toFixed(2)), grounded: KIT.game.me.grounded }); });
   await toy.keyboard.up('KeyW');
   await waitFor(host, ([id, b]) => { const P = KIT.game.players.get(id); return P && P.last && b && Math.hypot(P.last.x - b[0], P.last.z - b[1]) > 1; }, [toyId, before]); await toy.waitForTimeout(600 * SLOW);
   const after = await seen(toyId); const moved = before && after ? Math.hypot(after[0] - before[0], after[1] - before[1]) : 0;
-  ok('A toy on keyboard walks and the host sees them move', moved > 1, `${moved.toFixed(2)} units`);
+  ok('A toy on keyboard walks and the host sees them move', moved > 1, `${moved.toFixed(2)} units ${why}`);
   const f3view = await kit(friends[2], id => { const P = KIT.game.players.get(id); return P ? [P.g.position.x, P.g.position.z] : null; }, toyId);
   ok('Other players see that move through the host', f3view && Math.hypot(f3view[0] - after[0], f3view[1] - after[1]) < 0.6);
 
