@@ -155,7 +155,7 @@ try {
   await kit(alex, () => { KIT.game.hunt.rules.sprintCd = 2; }); await put(alex, [0, 0.2, -30]);
   await alex.keyboard.down('ShiftLeft'); await alex.keyboard.down('KeyW');
   const dashed = await waitFor(alex, () => KIT.game.speedNow > KIT.game.sizes.alex.run + 1, null, 20000);
-  const spent = await waitFor(alex, () => KIT.game.hunt.dashLock, null, 40000), after = await kit(alex, () => KIT.game.speedNow);
+  const spent = await waitFor(alex, () => KIT.game.hunt.dashLock, null, 40000); await frames(alex, 2); const after = await kit(alex, () => KIT.game.speedNow); // the frame that empties the bar still sprints
   await alex.keyboard.up('KeyW'); await alex.keyboard.up('ShiftLeft');
   const refilled = await waitFor(alex, () => KIT.game.hunt.dashBar >= 1 && !KIT.game.hunt.dashLock, null, 40000); await kit(alex, () => { KIT.game.hunt.rules.sprintCd = 8; });
   ok('ALEX sprints in short bursts: faster than his run until the bar runs dry, then it fills again', dashed && spent && after <= await kit(alex, () => KIT.game.sizes.alex.run) && refilled, `burst ${dashed}, ran dry ${spent} (then ${after}), filled ${refilled}`);
