@@ -95,11 +95,16 @@ try {
   ok('Other players see that move through the host', f3view && Math.hypot(f3view[0] - after[0], f3view[1] - after[1]) < 0.6);
 
   // ---- ALEX walks: much faster than a toy ----
+  // what a page is doing, for when a check fails on a slow CI machine: frames drawn in 4 s, where it is, what it hears from the keys
+  const diag = async p => { try { return await p.evaluate(async () => { const G = KIT.game, I = KIT.input, t0 = G.t; let n = 0, on = true; const f = () => { n++; if (on) requestAnimationFrame(f); }; requestAnimationFrame(f); await new Promise(r => setTimeout(r, 4000)); on = false;
+    const ft = G.me ? G.me.feet() : { x: 0, y: 0, z: 0 }; return `frames ${n} in 4 s, game time +${(G.t - t0).toFixed(2)}, ${G.role} ${G.phase} run ${G.running} at ${ft.x.toFixed(1)},${ft.y.toFixed(1)},${ft.z.toFixed(1)} ground ${G.me && G.me.grounded}, keys [${[...I._keys].join(' ')}] move ${I.move.x.toFixed(1)},${I.move.y.toFixed(1)} input ${I.enabled} ${I.device}, pause ${!document.getElementById('nk-pause').classList.contains('hide')}, focus ${document.hasFocus()} ${document.visibilityState}, quality ${KIT.quality.level}, draws ${G.lastDraws}, online ${KIT.net.online}`; }); } catch (e) { return 'no answer: ' + e.message.slice(0, 80); } };
   await kit(f1, () => { KIT.game.me.teleport(0, 0.2, -20); KIT.game.yaw = 0; }); await f1.waitForTimeout(600 * SLOW);
   const a0 = await own(f1), ta = Date.now(); await f1.bringToFront(); await f1.keyboard.down('KeyW');
   await waitFor(f1, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 15; }, a0); await f1.keyboard.up('KeyW');
   const a1 = await own(f1);
-  ok('ALEX walks the house at his size', Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) > 15, `${Math.hypot(a1[0] - a0[0], a1[1] - a0[1]).toFixed(1)} units`);
+  const alexWalked = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]);
+  if (alexWalked <= 15) { await f1.keyboard.down('KeyW'); console.log('  ALEX:', await diag(f1)); await f1.keyboard.up('KeyW'); console.log('  host:', await diag(host)); }
+  ok('ALEX walks the house at his size', alexWalked > 15, `${alexWalked.toFixed(1)} units`);
   const alexSeen = await waitFor(host, ([id, a]) => { const P = KIT.game.players.get(id); return P && P.last && Math.hypot(P.last.x - a[0], P.last.z - a[1]) < 3; }, [f1id, a1]);
   ok('The host sees ALEX where he is', alexSeen);
 
