@@ -1,0 +1,192 @@
+// ---------- headless multi-client test for ALEX: a full room of 7 on one machine ----------
+// Starts a local PeerJS broker and a static server, opens a host and 6 friends in headless Chromium
+// (4 on mouse and keyboard, 1 phone with touch, 1 with a fake Xbox controller), checks a full room turns
+// an 8th away, picks ALEX, begins, and checks moving at both sizes, climbing, the tunnels, the hideout and leaving.
+// Usage: npm test  (or: node tests/multiclient.mjs after npm run build). Screenshots land in tests/out/.
+// Headless Chromium draws with SwiftShader (software), so expect ~10 fps: judge speed by draw calls, not fps.
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { serve } from '../tools/serve.mjs';
+const require = createRequire(import.meta.url);
+let playwright; try { playwright = require('playwright'); } catch { playwright = await import('playwright'); }
+const { chromium, devices } = playwright;
+
+const PORT = 8099, BASE = `http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&test=1`, CODE = 'TESTQ';
+mkdirSync('tests/out', { recursive: true });
+const peer = spawn(process.execPath, ['tools/peerserver.cjs'], { stdio: 'ignore' });
+const http = serve('dist', PORT);
+await new Promise(r => setTimeout(r, 800));
+
+const results = []; const ok = (name, pass, info = '') => { results.push({ name, pass }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${info ? '  (' + info + ')' : ''}`); };
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+// CI runners draw slower than a desktop: TEST_SLOW=3 gives every wait three times as long
+const SLOW = Math.max(1, +process.env.TEST_SLOW || 1);
+const errors = [];
+async function open(name, url, ctxOpts = {}, init) {
+  const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, ...ctxOpts });
+  // Low quality on every test page: seven software-rendered pages on one machine is a lot
+  await ctx.addInitScript(() => { if (!localStorage.getItem('nk-quality')) localStorage.setItem('nk-quality', 'low'); });
+  if (init) await ctx.addInitScript(init);
+  const page = await ctx.newPage(); page.on('pageerror', e => errors.push(`${name}: ${e.message}`));
+  await page.goto(url, { timeout: 60000 * SLOW });
+  try { await page.waitForFunction(() => window.KIT && KIT.net, null, { timeout: 30000 * SLOW }); } catch { } // let each page finish loading before the next opens
+  return page;
+}
+// at a few frames a second, waiting for a button to sit still can take longer than the click is worth
+const CLICK = { force: true, timeout: 30000 * SLOW };
+const kit = (page, fn, arg) => page.evaluate(fn, arg);
+const waitFor = async (page, fn, arg, ms = 45000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 200 }); return true; } catch { return false; } };
+
+try {
+  // ---- host and 6 friends ----
+  const host = await open('host', `${BASE}&autohost=1&name=Host&code=${CODE}`);
+  ok('Host opens a room with a code', await waitFor(host, c => window.KIT && KIT.net.code === c, CODE), CODE);
+  const join = `${BASE}&room=${CODE}&autojoin=1`;
+  // a fake Xbox controller: the test pushes its left stick through window.__pad
+  const padInit = () => { window.__pad = { axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; navigator.getGamepads = () => [{ id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', axes: window.__pad.axes, buttons: window.__pad.buttons, timestamp: performance.now() }]; };
+  const friends = [];
+  for (let i = 1; i <= 4; i++) friends.push(await open('kbm' + i, `${join}&name=Friend${i}`));
+  const pad = await open('pad', `${join}&name=PadPal`, {}, padInit); friends.push(pad);
+  const phone = await open('phone', `${join}&name=Phone`, { ...devices['Pixel 7 landscape'] }); friends.push(phone);
+  const all = [host, ...friends];
+  const roomFull = await Promise.all(all.map(p => waitFor(p, () => window.KIT && KIT.net.players.size === 7)));
+  ok('All 7 players see a full room of 7 in the lobby', roomFull.every(Boolean), roomFull.map(Number).join(''));
+  await host.screenshot({ path: 'tests/out/lobby-host.png' });
+
+  // ---- an 8th is turned away ----
+  const eighth = await open('eighth', `${join}&name=TooMany`);
+  ok('An 8th player is told the room is full', await waitFor(eighth, () => /full/i.test(document.getElementById('nk-err').textContent)));
+  await eighth.context().close();
+
+  // ---- start: everyone sees the role pick ----
+  await host.click('#nk-start', CLICK);
+  const picking = await Promise.all(all.map(p => waitFor(p, () => KIT.game.running && !!document.getElementById('ax-pick') && KIT.game.players.size === 7)));
+  ok('Start shows every player the role pick with all 7 listed', picking.every(Boolean), picking.map(Number).join(''));
+  const f1 = friends[0], f1id = await kit(f1, () => KIT.net.myId);
+  await f1.click('#ax-alex', CLICK);
+  const sawAlex = await Promise.all(all.map(p => waitFor(p, id => KIT.game.roles.alex === id, f1id, 15000)));
+  ok('A friend presses Be ALEX and everyone sees who ALEX is', sawAlex.every(Boolean), sawAlex.map(Number).join(''));
+  const f2 = friends[1]; await f2.click('#ax-alex', CLICK); await f2.waitForTimeout(800 * SLOW);
+  ok('Only one player can be ALEX', await kit(host, id => KIT.game.roles.alex === id, f1id));
+  await host.click('#ax-begin', CLICK);
+  const playing = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && !document.getElementById('ax-pick'))));
+  ok('Begin puts every player in the house', playing.every(Boolean), playing.map(Number).join(''));
+  const roles = await Promise.all(all.map(p => kit(p, () => KIT.game.role)));
+  ok('ALEX plays as ALEX and the other 6 as toys', roles.filter(r => r === 'alex').length === 1 && roles[1] === 'alex', roles.join(','));
+  const alexH = await kit(f1, () => KIT.game.me.height), toyH = await kit(host, () => KIT.game.me.height);
+  ok('ALEX is a giant: about 20 times a toy\'s height', alexH / toyH > 15, `${alexH} vs ${toyH}`);
+
+  // ---- keyboard: a toy holds W ----
+  const toy = friends[1], toyId = await kit(toy, () => KIT.net.myId);
+  const seen = id => kit(host, id => { const P = KIT.game.players.get(id); return P && P.last ? [P.last.x, P.last.z] : null; }, id);
+  const own = p => kit(p, () => { const f = KIT.game.me.feet(); return [f.x, f.z]; });
+  // walk out of the toy chest first: put the toy on the bedroom floor
+  await kit(toy, () => { KIT.game.me.teleport(-40, 28.9, -30); KIT.game.yaw = 0; });
+  await toy.waitForTimeout(800 * SLOW);
+  const before = await seen(toyId), own0 = await own(toy); await toy.bringToFront(); await toy.keyboard.down('KeyW');
+  await waitFor(toy, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 1.5; }, own0);
+  await toy.keyboard.up('KeyW');
+  await waitFor(host, ([id, b]) => { const P = KIT.game.players.get(id); return P && P.last && b && Math.hypot(P.last.x - b[0], P.last.z - b[1]) > 1; }, [toyId, before]); await toy.waitForTimeout(600 * SLOW);
+  const after = await seen(toyId); const moved = before && after ? Math.hypot(after[0] - before[0], after[1] - before[1]) : 0;
+  ok('A toy on keyboard walks and the host sees them move', moved > 1, `${moved.toFixed(2)} units`);
+  const f3view = await kit(friends[2], id => { const P = KIT.game.players.get(id); return P ? [P.g.position.x, P.g.position.z] : null; }, toyId);
+  ok('Other players see that move through the host', f3view && Math.hypot(f3view[0] - after[0], f3view[1] - after[1]) < 0.6);
+
+  // ---- ALEX walks: much faster than a toy ----
+  await kit(f1, () => { KIT.game.me.teleport(0, 0.2, -20); KIT.game.yaw = 0; }); await f1.waitForTimeout(600 * SLOW);
+  const a0 = await own(f1), ta = Date.now(); await f1.bringToFront(); await f1.keyboard.down('KeyW');
+  await waitFor(f1, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 15; }, a0); await f1.keyboard.up('KeyW');
+  const a1 = await own(f1);
+  ok('ALEX walks the house at his size', Math.hypot(a1[0] - a0[0], a1[1] - a0[1]) > 15, `${Math.hypot(a1[0] - a0[0], a1[1] - a0[1]).toFixed(1)} units`);
+  const alexSeen = await waitFor(host, ([id, a]) => { const P = KIT.game.players.get(id); return P && P.last && Math.hypot(P.last.x - a[0], P.last.z - a[1]) < 3; }, [f1id, a1]);
+  ok('The host sees ALEX where he is', alexSeen);
+
+  // ---- controller: push the left stick forward ----
+  await kit(pad, () => { KIT.game.me.teleport(-40, 28.9, -25); KIT.game.yaw = 0; }); await pad.waitForTimeout(600 * SLOW);
+  const p0 = await own(pad);
+  await pad.bringToFront(); await kit(pad, () => { window.__pad.axes[1] = -1; }); await pad.waitForTimeout(3000 * SLOW); await kit(pad, () => { window.__pad.axes[1] = 0; });
+  const p1 = await own(pad);
+  ok('An Xbox controller stick walks the toy', Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 1, `${Math.hypot(p1[0] - p0[0], p1[1] - p0[1]).toFixed(2)} units, device ${await kit(pad, () => KIT.input.device)}`);
+  await kit(pad, () => { window.__pad.buttons[0].pressed = true; }); await pad.waitForTimeout(150 * SLOW);
+  const padJump = await kit(pad, () => KIT.game.me.vy); await kit(pad, () => { window.__pad.buttons[0].pressed = false; });
+  ok('The A button jumps', padJump > 0 || !(await kit(pad, () => KIT.game.me.grounded)));
+
+  // ---- phone: touch stick ----
+  ok('A phone shows the touch controls', await kit(phone, () => document.getElementById('nk-touch').classList.contains('on') && document.body.dataset.device === 'touch'));
+  await kit(phone, () => { KIT.game.me.teleport(-30, 28.9, -25); KIT.game.yaw = 0; }); await phone.waitForTimeout(600 * SLOW);
+  const cdp = await phone.context().newCDPSession(phone);
+  const t0 = await own(phone);
+  const tp = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+  await tp('touchStart', 150, 300); for (let i = 1; i <= 6; i++) { await tp('touchMove', 150, 300 - i * 10); await phone.waitForTimeout(30 * SLOW); }
+  await phone.waitForTimeout(1500 * SLOW); await tp('touchEnd');
+  const t1 = await own(phone);
+  ok('The touch stick walks the toy', Math.hypot(t1[0] - t0[0], t1[1] - t0[1]) > 1, Math.hypot(t1[0] - t0[0], t1[1] - t0[1]).toFixed(2) + ' units');
+  await phone.screenshot({ path: 'tests/out/phone.png' });
+
+  // ---- climbing: a toy holds jump inside the old dumbwaiter shaft and climbs ----
+  await host.bringToFront();
+  await kit(host, () => { KIT.game.me.teleport(-66, -25.8, 46); KIT.game.yaw = 0; }); await host.waitForTimeout(800 * SLOW);
+  const c0 = await kit(host, () => KIT.game.me.feet().y); await host.keyboard.down('Space');
+  await waitFor(host, y => KIT.game.me.feet().y > y + 6, c0, 20000); await host.keyboard.up('Space');
+  const c1 = await kit(host, () => KIT.game.me.feet().y);
+  ok('A toy climbs the shaft by holding jump', c1 - c0 > 6, `${(c1 - c0).toFixed(1)} units up`);
+  await host.waitForTimeout(800 * SLOW);
+  ok('Letting go of jump while climbing hangs on', Math.abs((await kit(host, () => KIT.game.me.feet().y)) - c1) < 1.5);
+
+  // ---- the tunnels inside the floors: a toy walks along one, ALEX can't fit ----
+  await kit(host, () => { KIT.game.me.teleport(-50, -3.0, 45); KIT.game.yaw = -Math.PI / 2; KIT.game.climbing = false; }); await host.waitForTimeout(800 * SLOW);
+  const tn0 = await kit(host, () => KIT.game.me.feet()); await host.keyboard.down('KeyW');
+  await waitFor(host, x => KIT.game.me.feet().x > x + 4, tn0.x, 15000); await host.keyboard.up('KeyW');
+  const tn1 = await kit(host, () => [KIT.game.me.feet().x, KIT.game.me.feet().y, document.getElementById('ax-room').textContent]);
+  ok('A toy walks along a tunnel inside the floor', tn1[0] - tn0.x > 4 && /walls/i.test(tn1[2]), `${(tn1[0] - tn0.x).toFixed(1)} units, ${tn1[2]}`);
+
+  // ---- the hideout: a toy gets in through a hole, ALEX can't ----
+  // hold W until the player has walked far enough to be inside, or has walked 12 units' worth of time without getting there
+  const tryHub = async (p, x) => {
+    await kit(p, x => { KIT.game.me.teleport(x, -25.8, 35.2); KIT.game.yaw = Math.PI / 2; }, x); await p.waitForTimeout(800 * SLOW); await p.bringToFront();
+    await kit(p, () => { KIT.game._t0 = KIT.game.t; }); await p.keyboard.down('KeyW');
+    await waitFor(p, () => KIT.game.me.feet().x < -46 || KIT.game.t - KIT.game._t0 > 12 / (KIT.game.role === 'alex' ? 11 : 4.6) + 0.5, null, 30000);
+    await p.keyboard.up('KeyW'); return kit(p, () => KIT.game.me.feet().x);
+  };
+  const toyX = await tryHub(toy, -39);
+  ok('A toy gets into the hideout through a hole', toyX < -44.5, `x ${toyX.toFixed(1)}`);
+  const alexX = await tryHub(f1, -36);
+  ok('ALEX does not fit into the hideout', alexX > -43, `x ${alexX.toFixed(1)}`);
+
+  // ---- quality and draw calls ----
+  await kit(host, () => KIT.quality.set('high')); await host.waitForTimeout(500 * SLOW);
+  await kit(host, () => { KIT.game.me.teleport(0, 0.2, -40); KIT.game.yaw = 0; KIT.game.pitch = 0; }); await host.waitForTimeout(800 * SLOW);
+  const draws = await kit(host, () => new Promise(res => requestAnimationFrame(() => res(KIT.game.lastDraws ?? null))));
+  ok('Quality switches to High on request, and the house stays under 300 draw calls', (await kit(host, () => KIT.quality.level)) === 'high' && draws < 300, draws != null ? draws + ' draw calls' : '');
+  await host.screenshot({ path: 'tests/out/match-host.png' }); await f1.screenshot({ path: 'tests/out/match-alex.png' });
+
+  // ---- HUD, settings, pause ----
+  const hudOk = await Promise.all(all.map(p => kit(p, () => !document.getElementById('nk-hudkit').classList.contains('hide') && /·/.test(document.getElementById('ax-room').textContent))));
+  ok('Every player sees the HUD and which room they are in', hudOk.every(Boolean), hudOk.map(Number).join(''));
+  const f4 = friends[3]; await f4.bringToFront(); await f4.keyboard.press('Escape');
+  ok('Esc opens the pause menu', await waitFor(f4, () => !document.getElementById('nk-pause').classList.contains('hide'), null, 10000));
+  await f4.click('#nk-psettings', CLICK);
+  await f4.$eval('#nk-settings input[data-k="fov"]', e => { e.value = 90; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  ok('Changing field of view in Settings changes the camera', await kit(f4, () => KIT.game.cam.fov === 90 && JSON.parse(localStorage.getItem('nk-settings')).fov === 90));
+  await f4.click('#nk-settings [data-close]', CLICK); await f4.click('#nk-resume', CLICK);
+  ok('Done and Resume go back to the house', await kit(f4, () => !document.getElementById('nk-settings') && document.getElementById('nk-pause').classList.contains('hide')));
+  const frames = (p, n) => kit(p, n => new Promise(r => { const f = () => --n <= 0 ? r() : requestAnimationFrame(f); requestAnimationFrame(f); }), n);
+  const press = async (i) => { await kit(pad, i => { window.__pad.buttons[i].pressed = true; }, i); await frames(pad, 3); await kit(pad, i => { window.__pad.buttons[i].pressed = false; }, i); await frames(pad, 3); };
+  await pad.bringToFront(); await press(9);
+  const padPause = await kit(pad, () => !document.getElementById('nk-pause').classList.contains('hide') && !!document.querySelector('.nk-foc'));
+  await press(1);
+  ok('On a controller, Menu opens pause with a focus ring and B closes it', padPause && await kit(pad, () => document.getElementById('nk-pause').classList.contains('hide')));
+
+  // ---- leaving ----
+  await friends[3].context().close();
+  ok('When a player closes the tab the host and others drop them', await waitFor(host, () => KIT.net.players.size === 6 && KIT.game.players.size === 6) && await waitFor(friends[2], () => KIT.game.players.size === 6));
+  await f1.context().close();
+  ok('When ALEX leaves, nobody is ALEX any more', await waitFor(friends[2], () => KIT.game.roles.alex === null && KIT.game.players.size === 5));
+} catch (e) { ok('Test run finished without crashing', false, e.message); }
+
+ok('No page threw an error', errors.length === 0, errors.slice(0, 3).join(' | '));
+await browser.close(); http.close(); peer.kill();
+const failed = results.filter(r => !r.pass).length;
+console.log(`\n${results.length - failed} of ${results.length} passed`);
+process.exit(failed ? 1 : 0);

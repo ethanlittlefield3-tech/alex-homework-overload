@@ -1,0 +1,9 @@
+/* ---------- ALEX: the game's own bits on top of the kit's look ---------- */
+#ax-room { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 5; background: rgba(14, 21, 18, .6); border-radius: 10px; padding: 6px 12px; font-size: 14px; color: var(--dim, #b9c4bb); pointer-events: none; display: none; }
+body.nk-ingame #ax-room { display: block; }
+#ax-room b { color: #ffd23f; margin-right: 6px; letter-spacing: .08em; }
+#ax-pick ul { list-style: none; margin: 8px 0 12px; padding: 0; min-width: 280px; }
+#ax-pick li { display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.08); }
+#ax-pick li i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+#ax-pick li b { margin-left: auto; color: #ffd23f; letter-spacing: .06em; }
+#ax-pick .hide { display: none; }

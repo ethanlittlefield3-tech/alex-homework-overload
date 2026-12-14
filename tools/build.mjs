@@ -1,0 +1,23 @@
+// Build: bundle src/main.js (three, Rapier with its WASM inside, PeerJS, the kit, the game) into ONE html file,
+// dist/index.html, and copy assets/ beside it. Usage: node tools/build.mjs [--dev]
+import * as esbuild from 'esbuild';
+import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync } from 'node:fs';
+const dev = process.argv.includes('--dev');
+const PAGES = [['src/main.js', 'src/shell.html', 'index.html'], ['src/viewer.js', 'src/viewer.html', 'viewer.html']];
+export async function build() {
+  const css = readFileSync('src/kit/ui.css', 'utf8') + (existsSync('src/game.css') ? '\n' + readFileSync('src/game.css', 'utf8') : ''); // the kit's look, then the game's own
+  const title = (readFileSync('src/kit/config.js', 'utf8').match(/title:\s*'([^']+)'/) || [])[1] || 'Nunchuck Studios';
+  mkdirSync('dist', { recursive: true }); let main = 0;
+  for (const [entry, shell, out] of PAGES) {
+    if (!existsSync(entry)) continue;
+    const r = await esbuild.build({ entryPoints: [entry], bundle: true, format: 'iife', target: 'es2020', minify: !dev, sourcemap: dev ? 'inline' : false, write: false, legalComments: 'none', logLevel: 'warning' });
+    const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+    // replace with functions so "$&" and friends inside the bundle stay as they are
+    const html = readFileSync(shell, 'utf8').replace('/*TITLE*/', () => title).replace('/*CSS*/', () => css).replace('/*GAME*/', () => js);
+    writeFileSync('dist/' + out, html); if (!main) main = html.length;
+  }
+  writeFileSync('dist/.nojekyll', '');
+  if (existsSync('assets')) cpSync('assets', 'dist/assets', { recursive: true, filter: s => !s.endsWith('.md') });
+  return main;
+}
+if (import.meta.url === `file://${process.argv[1]}`) { const n = await build(); console.log(`dist/index.html ${(n / 1024 / 1024).toFixed(2)} MB`); }

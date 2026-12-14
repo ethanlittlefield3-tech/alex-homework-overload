@@ -1,0 +1,22 @@
+{
+  "name": "nunchuck-kit",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Nunchuck Studios starter kit: browser games for up to 7 friends on PC, Xbox controller and phone.",
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "build": "node tools/build.mjs",
+    "peer": "node tools/peerserver.cjs",
+    "test": "node tools/build.mjs && node tests/multiclient.mjs"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "peerjs": "1.5.5",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "peer": "^1.0.2"
+  }
+}
