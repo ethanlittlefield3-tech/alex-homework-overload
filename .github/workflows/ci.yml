@@ -20,8 +20,17 @@ jobs:
       # Playwright is not a dependency (local machines use their own); CI installs a pinned copy.
       - run: npm install --no-save playwright@1.63.0
       - run: npx playwright install --with-deps chromium
-      - name: npm test (one retry, since 7 software-drawn players on a 4-core runner is tight)
-        run: npm test || npm test
+      # The three suites of npm test, each with one retry of its own: software-drawn players on a 4-core runner are tight,
+      # and a retry of everything would not fit the time limit.
+      - run: npm run build
+      - name: Room of 7 (lobby, roles, every input device)
+        run: node tests/multiclient.mjs || node tests/multiclient.mjs
+        env: { TEST_SLOW: 3 }
+      - name: Movement (under furniture, climbing, ALEX fits everywhere)
+        run: node tests/move.mjs || node tests/move.mjs
+        env: { TEST_SLOW: 3 }
+      - name: Hunt (grab, jar, rescue, eaten, freeze, noise)
+        run: node tests/hunt.mjs || node tests/hunt.mjs
         env: { TEST_SLOW: 3 }
       - if: always()
         uses: actions/upload-artifact@v4
