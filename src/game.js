@@ -340,7 +340,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     const r = roomAt(f.x, f.y + 0.5, f.z), label = r ? `${r[0]} · ${r[1]}` : '';
     if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; roomEl.classList.remove('pop'); void roomEl.offsetWidth; roomEl.classList.add('pop'); }
     hunt.update(dt, f, sp);
-    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else hud.prompt(!toy || !mine ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
+    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else hud.prompt(!toy || !mine || hunt.mine().s === 'jar' ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
     const marks = []; if (toy) for (const P of G.players.values()) if (P.id !== net.myId && P.role === 'toy') { const p = net.players.get(P.id); marks.push({ yaw: Math.atan2(-(P.g.position.x - f.x), -(P.g.position.z - f.z)), color: p ? p.color : 0xffffff }); }
     hud.compass(G.yaw, marks);
     const myP = G.players.get(net.myId); if (myP) { myP.g.position.set(f.x, f.y, f.z); myP.g.rotation.y = G.yaw; }

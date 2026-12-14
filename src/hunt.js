@@ -76,6 +76,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     // words over the middle of the screen, and the dark when a toy is eaten
     H.banner = document.createElement('div'); H.banner.id = 'ax-banner'; H.banner.innerHTML = '<h2></h2><p></p>'; document.body.appendChild(H.banner);
     H.black = document.createElement('div'); H.black.id = 'ax-black'; document.body.appendChild(H.black);
+    H.note = document.createElement('div'); H.note.id = 'ax-note'; document.body.appendChild(H.note); // a quiet line that stays while it is true
     H.bars = { freeze: hud.bar('freeze', { label: 'Freeze', color: '#7fd4ff', warn: 0.2 }), noise: hud.bar('noise', { label: 'Noise', color: '#ffd23f', warn: 0.3, high: true }), stomp: hud.bar('stomp', { label: 'Stomp', color: '#ff8a4c', warn: 0 }), yell: hud.bar('yell', { label: 'Yell', color: '#ff5a5a', warn: 0 }) };
   };
   function canvasTex(draw) { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d')); return new THREE.CanvasTexture(c); }
@@ -203,6 +204,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       .then(v => { if (v === 'again' && net.host) net.broadcast({ t: 'reset' }); else if (v === 'leave') { net.leave(); location.href = location.pathname; } });
   }
   H.reset = () => {
+    if (H.note) { H.noteText = ''; H.note.classList.remove('on'); }
     H.st = {}; H.over = false; H.resc = {}; H.stamina = 1; H.frozen = false; H.stun = 0; H.twist = 0; H.eatT = 0; H.grabT = H.stompT = H.yellT = 0; H.marks.clear(); H.eating.clear(); H.watchId = null; H.holdEnd = 0;
     for (const P of G.players.values()) if (P.id !== net.myId) P.g.visible = true;
     if (H.black) H.black.classList.remove('on'); if (showResults.close) showResults.close(); hud.timer(null); hud.prompt(null);
@@ -260,7 +262,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       }
       // the jar: twist the lid to let friends out
       const jarred = Object.values(H.st).some(x => x.s === 'jar');
-      if (s === 'free' && jarred && Math.hypot(f.x - JAR.x, f.z - JAR.z) < JAR.r + 1.3 && f.y > JAR.y - 0.6) {
+      if (s === 'free' && jarred && Math.hypot(f.x - JAR.x, f.z - JAR.z) < JAR.r + 2 && f.y > JAR.y - 0.6) {
         prompt = 'grab'; text = 'Hold to twist the lid';
         if (input.down('grab')) { H.twist += dt / RULES.twist; if ((H.twistN = (H.twistN || 0) + dt) > 0.6) { H.twistN = 0; H.noiseT = 0; H.noise(1, f); sfx('tick'); } if (H.twist >= 1) { H.twist = 0; net.send({ t: 'rescue' }); } } else H.twist = Math.max(0, H.twist - dt);
       } else H.twist = 0;
@@ -281,6 +283,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       if (input.pressed('stomp') && H.stompT <= 0) { H.stompT = RULES.stompCd; G.dip = 1.8; net.send({ t: 'stomp' }); }
       if (input.pressed('yell') && H.yellT <= 0) { H.yellT = RULES.yellCd; net.send({ t: 'yell' }); G.shake = 0.5; }
     }
+    const note = toy && s === 'jar' ? 'In the jar. A friend can twist the lid to let you out.' : ''; if (note !== H.noteText) { H.noteText = note; H.note.textContent = note; H.note.classList.toggle('on', !!note); }
     H.prompt = prompt; H.text = text; H.twistBar = H.twist;
   };
 
@@ -289,7 +292,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     const known = alexPose(), iAmAlex = G.role === 'alex' && G.phase === 'play', A = alexId();
     for (const P of G.players.values()) {
       const s = of(P.id).s, me = P.id === net.myId;
-      if (P.tag) P.tag.visible = !(iAmAlex && P.role === 'toy'); // ALEX gets no name floating over a toy
+      if (P.tag) P.tag.visible = !(iAmAlex && P.role === 'toy') && !(P.role === 'alex' && (my().s === 'held' || my().s === 'eaten')); // ALEX gets no name floating over a toy, and a toy in his fist does not get his name across its whole view
       if (P.role !== 'toy') continue;
       const eat = H.eating.get(P.id);
       if (eat != null) { // lifted to his mouth, then gone in a puff of stuffing
