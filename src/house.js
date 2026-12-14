@@ -56,7 +56,7 @@ export const SPOTS = {
 };
 
 export function buildHouse({ scene, physics, renderer }) {
-  const H = { climbs: [], soft: [], lights: [], props: [], ready: null };
+  const H = { nets: [], soft: [], lights: [], props: [], ready: null };
   const grp = new THREE.Group(); grp.name = 'house';
 
   // ---------- materials ----------
@@ -84,12 +84,14 @@ export function buildHouse({ scene, physics, renderer }) {
     for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const k = f * 4 + i; uv.setXY(k, uv.getX(k) * dims[f][0] / TILE, uv.getY(k) * dims[f][1] / TILE); }
     return g;
   }
+  // a climbing net: toys climb the outside faces of this box ('shell'), or anywhere inside it ('volume': shafts, ladders)
+  const net = (x0, x1, y0, y1, z0, z1, kind = 'shell') => ({ min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 }, kind });
   // box(x0, x1, y0, y1, z0, z1, material, opts): the house is laid out by its corners
   function box(x0, x1, y0, y1, z0, z1, mat, { collide = true, climb = false, cast = true, add = grp } = {}) {
     const w = x1 - x0, h = y1 - y0, d = z1 - z0; if (w <= 0.001 || h <= 0.001 || d <= 0.001) return null;
     const m = new THREE.Mesh(boxGeo(w, h, d), mat); m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.castShadow = cast; m.receiveShadow = true; add.add(m);
     if (collide) physics.staticBox({ size: [w, h, d], pos: m.position.toArray() });
-    if (climb) H.climbs.push(new THREE.Box3(new THREE.Vector3(x0 - 0.6, y0, z0 - 0.6), new THREE.Vector3(x1 + 0.6, y1 + 1.2, z1 + 0.6)));
+    if (climb) H.nets.push(net(x0, x1, y0, y1, z0, z1));
     return m;
   }
   // a rectangle (a along the wall, b up) minus openings, as rectangles
@@ -129,7 +131,7 @@ export function buildHouse({ scene, physics, renderer }) {
     };
     const P = 0.6;
     layer(c => c === 'S' || c === 'T' || c === 'D', (i, k) => top[i][k], y1 - P, y1);           // the floor you walk on
-    layer(c => c === 'S', () => M.wood, y0 + P, y1 - P);                                       // the solid middle (tunnel walls)
+    layer(c => c === 'S', () => M.wood, y0 + P, y1 - 0.05);                                    // the solid middle (tunnel walls), up under the floor so nothing sinks into a thin layer
     layer(c => c === 'S' || c === 'T' || c === 'U', () => botMat, y0, y0 + P / 2);             // the ceiling below
     layer(c => c === 'S' || c === 'T' || c === 'U', () => M.wood, y0 + P / 2, y0 + P);         // the tunnel floor
     return { kind, at: (x, z) => kind[Math.floor((x - X0) / CELL)]?.[Math.floor((z - Z0) / CELL)] };
@@ -147,16 +149,16 @@ export function buildHouse({ scene, physics, renderer }) {
   const floorMatG = (x, z) => x < -14 ? M.oak : x < 14 ? M.oak : z > 0 ? M.tile : x < 42 ? M.lino : M.tile;
   const floorMatU = (x, z) => x < -14 ? (z < 5 ? M.carpet : M.tile) : x < 14 ? M.oak : z < 5 ? M.oak : M.tatami;
   const gSlab = slab(Y.GS[0], Y.GS[1], (x, z) => {
-    if (shaft(x, z) || chute(x, z) || inR(x, z, -12, -4, -30, 12)) return { k: 'H' };
+    if (shaft(x, z) || chute(x, z) || inR(x, z, -12, -4, -18, 22)) return { k: 'H' };
     if (gVent(x, z)) return { k: 'U' }; if (gTunnel(x, z)) return { k: 'T' };
     return { k: 'S', m: floorMatG(x, z) };
   }, M.oak, M.ceiling);
   const uSlab = slab(Y.US[0], Y.US[1], (x, z) => {
-    if (shaft(x, z) || chute(x, z) || inR(x, z, 2, 14, -30, 12)) return { k: 'H' };
+    if (shaft(x, z) || chute(x, z) || inR(x, z, 4, 14, -14, 28)) return { k: 'H' };
     if (uVent(x, z)) return { k: 'U' }; if (uTunnel(x, z)) return { k: 'T' };
     return { k: 'S', m: floorMatU(x, z) };
   }, M.oak, M.ceiling);
-  slab(Y.AS[0], Y.AS[1], (x, z) => inR(x, z, 8, 12, 20, 26) ? { k: 'H' } : { k: 'S', m: inR(x, z, -20, 20, -6, 32) ? M.wood : M.ceiling }, M.wood, M.ceiling);
+  slab(Y.AS[0], Y.AS[1], (x, z) => inR(x, z, -12, -8, 14, 20) ? { k: 'H' } : { k: 'S', m: inR(x, z, -20, 20, -6, 32) ? M.wood : M.ceiling }, M.wood, M.ceiling);
   H.gSlab = gSlab; H.uSlab = uSlab;
   // a step under every vent, so a toy can jump out of the tunnel into the room above
   for (const [sl, ys] of [[gSlab, Y.GS], [uSlab, Y.US]]) for (let x = X0 + 1; x < X1; x += CELL) for (let z = Z0 + 1; z < Z1; z += CELL)
@@ -175,20 +177,21 @@ export function buildHouse({ scene, physics, renderer }) {
   // the dumbwaiter shaft: from the hideout floor to the upstairs ceiling, climbable inside, with a toy-size door on each floor
   const shaftWalls = (y0, y1, doorY) => { wallZ(-64, -63.2, 43.2, 48, y0, y1, M.wood, doorY != null ? [door(45, 47.2, doorY, 2.4)] : []); wallX(43.2, 44, -68, -63.2, y0, y1, M.wood); };
   shaftWalls(Y.BF, Y.GS[0], Y.BF); shaftWalls(Y.GF, Y.US[0], Y.GF); shaftWalls(Y.UF, Y.AS[0], Y.UF);
-  H.climbs.push(new THREE.Box3(new THREE.Vector3(-68, Y.BF, 44), new THREE.Vector3(-64, Y.AS[0], 48)));
+  H.nets.push(net(-68, -64, Y.BF, Y.AS[0], 44, 48, 'volume'));
   // the laundry chute: closed on the ground floor, a flap upstairs, open at the bottom over a soft pile of laundry
   const chuteWalls = (y0, y1, holes = []) => { wallZ(7.2, 8, -48, -43.2, y0, y1, M.wood); wallZ(12, 12.5, -48, -43.2, y0, y1, M.wood); wallX(-44, -43.2, 7.2, 12.5, y0, y1, M.wood, holes); };
   chuteWalls(Y.GF, Y.US[0]); chuteWalls(Y.UF, Y.AS[0], [door(9, 11.2, Y.UF + 1.2, 2.6)]); chuteWalls(-14, Y.GS[0]);
   box(5, 15, Y.BF, Y.BF + 2.2, -48, -40, M.cloth); H.soft.push(new THREE.Box3(new THREE.Vector3(5, Y.BF, -48), new THREE.Vector3(15, Y.BF + 4, -40)));
   // basement stairs: down from the hall
-  for (let i = 0; i < 15; i++) { const top = -(i + 1) * (26 / 16); box(-12, -4, Y.BF, top, 12 - (i + 1) * 2.6, 12 - i * 2.6, M.wood); }
-  box(-4, -3.4, 0, 9, -30, 12, M.rail); box(-12, -3.4, 0, 9, -30.6, -30, M.rail);
+  // (along the hall's west wall, clear of every doorway; 7.4 wide so ALEX fits, and the hall beside it stays 8 wide)
+  for (let i = 0; i < 15; i++) { const top = -(i + 1) * (26 / 16); box(-12, -4.6, Y.BF, top, 22 - (i + 1) * 2.6, 22 - i * 2.6, M.wood); }
+  box(-4.6, -4, 0, 9, -18, 22, M.rail); box(-12, -4, 0, 9, -18.6, -18, M.rail);
   // the build pad in the hideout, and a blueprint of the chopper the toys will build
   box(SPOTS.pad.x - 7, SPOTS.pad.x + 7, Y.BF, Y.BF + 0.15, SPOTS.pad.z - 7, SPOTS.pad.z + 7, flat(0x3a4a5a), { collide: false });
   H.blueprint = chopperGhost(M.blueprint); H.blueprint.position.set(SPOTS.pad.x, Y.BF + 0.2, SPOTS.pad.z); scene.add(H.blueprint);
 
   // ---------- ground floor ----------
-  const G0 = Y.GF, G1 = Y.US[0];
+  const G0 = Y.GF, G1 = Y.US[0], U0lit = Y.UF;
   // outside walls (stucco outside, room paint inside)
   wallX(Z0, Z0 + 0.6, X0, X1, G0, G1, M.stucco, [door(-5, 5), win(-55, -25, 8, 20), win(25, 38, 8, 20), win(50, 60, 8, 20)]);
   wallX(Z1 - 0.6, Z1, X0, X1, G0, G1, M.stucco, [door(40, 50), win(20, 35, 9, 19), win(-55, -30, 8, 20)]);
@@ -199,11 +202,11 @@ export function buildHouse({ scene, physics, renderer }) {
   wallZ(X0 + 0.6, X0 + 2, Z0 + 2, 10, G0, G1, M.pLiving, [win(-35, -15, 8, 20)]); wallZ(X0 + 0.6, X0 + 2, 10, Z1 - 2, G0, G1, M.pDining, [win(20, 40, 8, 20)]);
   wallZ(X1 - 2, X1 - 0.6, Z0 + 2, 0, G0, G1, M.pLaundry, [door(-40, -30)]); wallZ(X1 - 2, X1 - 0.6, 0, Z1 - 2, G0, G1, M.pKitchen);
   // inside walls, with doorways and mouse holes
-  wallZ2(-13.25, -48, 10, G0, G1, M.pLiving, M.pHall, [door(-30, -20), door(-5, -3, G0, 2.2)]);
-  wallZ2(-13.25, 11.5, 48, G0, G1, M.pDining, M.pHall, [door(25, 35)]);
+  wallZ2(-13.25, -48, 10, G0, G1, M.pLiving, M.pHall, [door(-32, -22), door(-41, -39, G0, 2.2)]);
+  wallZ2(-13.25, 11.5, 48, G0, G1, M.pDining, M.pHall, [door(26, 36)]);
   wallX2(10.75, -68, -14, G0, G1, M.pDining, M.pLiving, [door(-45, -35)]);
-  wallZ2(13.25, 1.5, 48, G0, G1, M.pHall, M.pKitchen, [door(20, 32)]);
-  wallZ2(13.25, -48, 1.5, G0, G1, M.pHall, M.pLaundry, [door(-30, -20)]);
+  wallZ2(13.25, 1.5, 48, G0, G1, M.pHall, M.pKitchen, [door(32, 44)]);
+  wallZ2(13.25, -48, 1.5, G0, G1, M.pHall, M.pLaundry, [door(-32, -20)]);
   wallX2(0.75, 14, 68, G0, G1, M.pKitchen, M.pLaundry, [door(29, 31.2, G0, 2.2)]);
   wallZ2(42.75, -48, 0, G0, G1, M.pLaundry, M.pLaundry, [door(-25, -15)]);
   // glass in the windows (solid: you can't climb out of a window)
@@ -214,8 +217,9 @@ export function buildHouse({ scene, physics, renderer }) {
   box(40, 50, 3.6, 21, 49.2, 49.8, M.door); box(40, 43.8, 0, 3.6, 49.2, 49.8, M.door); box(46.2, 50, 0, 3.6, 49.2, 49.8, M.door);
   box(43.8, 46.2, 3.4, 3.6, 49.0, 50.0, M.metal, { collide: false }); H.catFlap = { x: 45, z: 49.5 };
   // up the stairs
-  for (let i = 0; i < 16; i++) { const top = (i + 1) * (Y.UF / 16); box(3.5, 12.5, 0, top, -30 + i * 2.6, -30 + (i + 1) * 2.6, M.oak); }
-  box(2.8, 3.5, 0, 34, -30, 12, M.rail, { climb: true }); // the banister wall: climbable posts
+  // (along the hall's east wall from z -14 up to z 27.6, clear of every doorway)
+  for (let i = 0; i < 16; i++) { const top = (i + 1) * (Y.UF / 16); box(5, 12.5, 0, top, -14 + i * 2.625, -14 + (i + 1) * 2.625, M.oak); }
+  box(4.3, 5, 0, U0lit, -14, 28, M.rail); // the banister wall
   // the shaft and chute pass through the ground floor as boxed-in corners (built above)
 
   // ---------- upstairs ----------
@@ -227,23 +231,23 @@ export function buildHouse({ scene, physics, renderer }) {
   wallX(Z1 - 2, Z1 - 0.6, X0, -14, U0, U1, M.pBath); wallX(Z1 - 2, Z1 - 0.6, -14, 14, U0, U1, M.pHall); wallX(Z1 - 2, Z1 - 0.6, 14, X1, U0, U1, M.pPlay, [win(30, 45, U0 + 7, U0 + 19)]);
   wallZ(X0 + 0.6, X0 + 2, Z0 + 2, 5, U0, U1, M.pAlex); wallZ(X0 + 0.6, X0 + 2, 5, Z1 - 2, U0, U1, M.pBath);
   wallZ(X1 - 2, X1 - 0.6, Z0 + 2, 5, U0, U1, M.pParents); wallZ(X1 - 2, X1 - 0.6, 5, Z1 - 2, U0, U1, M.pPlay);
-  wallZ2(-13.25, -48, 5.75, U0, U1, M.pAlex, M.pHall, [door(-20, -10, U0)]);
-  wallZ2(-13.25, 5.75, 48, U0, U1, M.pBath, M.pHall, [door(30, 40, U0)]);
+  wallZ2(-13.25, -48, 5.75, U0, U1, M.pAlex, M.pHall, [door(-22, -10, U0)]);
+  wallZ2(-13.25, 5.75, 48, U0, U1, M.pBath, M.pHall, [door(30, 42, U0)]);
   wallX2(5.75, -68, -14, U0, U1, M.pBath, M.pAlex);
-  wallZ2(13.25, -48, 5.75, U0, U1, M.pHall, M.pParents, [door(-20, -10, U0)]);
-  wallZ2(13.25, 5.75, 48, U0, U1, M.pHall, M.pPlay, [door(30, 40, U0)]);
+  wallZ2(13.25, -48, 5.75, U0, U1, M.pHall, M.pParents, [door(-30, -18, U0)]);
+  wallZ2(13.25, 5.75, 48, U0, U1, M.pHall, M.pPlay, [door(30, 42, U0)]);
   wallX2(5.75, 14, 68, U0, U1, M.pPlay, M.pParents);
   for (const [x0, x1, z0, z1] of [[-50, -30, -49.8, -49.6], [30, 50, -49.8, -49.6], [30, 45, 49.6, 49.8]]) box(x0, x1, U0 + 7, U0 + 19, z0, z1, M.glass, { cast: false });
   // railings round the stairwell
-  box(2, 2.8, U0, U0 + 9, -30, 12, M.rail); box(2, 14, U0, U0 + 9, -30.8, -30, M.rail);
+  box(4, 4.8, U0, U0 + 9, -14, 28, M.rail); box(4, 12.5, U0, U0 + 9, -14.8, -14, M.rail);
   // the attic: a hatch in the upstairs hall ceiling and a pull-down ladder
   wallX(-6.8, -6, -20, 20, Y.AF, Y.ROOF, M.pAttic); wallX(32, 32.8, -20, 20, Y.AF, Y.ROOF, M.pAttic);
   wallZ(-20.8, -20, -6, 32, Y.AF, Y.ROOF, M.pAttic); wallZ(20, 20.8, -6, 32, Y.AF, Y.ROOF, M.pAttic);
   box(-21, 21, Y.ROOF, Y.ROOF + 0.8, -7, 33, M.wood);
   // a ladder fixed to the hall's east wall, up through the hatch
-  for (let y = U0 + 1.5; y < Y.AF; y += 2.4) box(11.9, 12.5, y, y + 0.35, 20.6, 25.4, M.wood, { collide: false });
-  box(11.9, 12.5, U0, Y.AF, 20.2, 20.6, M.wood, { collide: false }); box(11.9, 12.5, U0, Y.AF, 25.4, 25.8, M.wood, { collide: false });
-  H.climbs.push(new THREE.Box3(new THREE.Vector3(10.6, U0, 20.2), new THREE.Vector3(12.5, Y.AF + 1.2, 25.8)));
+  for (let y = U0 + 1.5; y < Y.AF; y += 2.4) box(-12.5, -11.9, y, y + 0.35, 14.6, 19.4, M.wood, { collide: false });
+  box(-12.5, -11.9, U0, Y.AF, 14.2, 14.6, M.wood, { collide: false }); box(-12.5, -11.9, U0, Y.AF, 19.4, 19.8, M.wood, { collide: false });
+  H.nets.push(net(-12.5, -10.9, U0, Y.AF + 1.0, 14.2, 19.8, 'volume'));
 
   // ---------- roof (outside only) ----------
   const tri = new THREE.Shape([new THREE.Vector2(-54, 0), new THREE.Vector2(54, 0), new THREE.Vector2(0, 26)]);
@@ -316,6 +320,9 @@ export function chopperGhost(mat) {
 
 // ---------- furniture ----------
 // [model, x, z, y, height, turn (quarter turns), collide: 'mesh' | 'box' | false, climbable]
+// Beds, sofas and the like stand on legs (LEGS: how high), so a toy can run and hide underneath. HOLLOW ones can be climbed out of from inside.
+const LEGS = { bedSingle: 1.7, bedDouble: 1.7, loungeSofa: 1.5, loungeChair: 1.4, loungeChairRelax: 1.4, cabinetTelevision: 1.3, sideTableDrawers: 1.3, bathtub: 1.4, benchCushion: 1.3, bookcaseClosedWide: 1.3 };
+const HOLLOW = new Set(['cardboardBoxOpen', 'bathtub']);
 const U = Y.UF;
 const FURNITURE = [
   // ALEX's room
@@ -328,12 +335,12 @@ const FURNITURE = [
   ['bathroomMirror', -40, 46.5, U + 12, 6, 2, false, false], ['shower', -24, 14, U, 22, 0, 'mesh', false],
   // parents' room
   ['bedDouble', 50, -20, U, 6, 3, 'mesh', true], ['sideTableDrawers', 64, -38, U, 6, 3, 'mesh', true], ['sideTableDrawers', 64, -2, U, 6, 3, 'mesh', true], ['lampRoundTable', 64, -38, U + 6, 4, 0, false, false],
-  ['bookcaseClosedDoors', 20, -10, U, 18, 1, 'box', true], ['coatRackStanding', 20, -44, U, 17, 0, 'mesh', true], ['rugRectangle', 45, -20, U, 0.2, 0, false, false],
+  ['bookcaseClosedDoors', 18, -2, U, 18, 1, 'box', true], ['coatRackStanding', 20, -44, U, 17, 0, 'mesh', true], ['rugRectangle', 45, -20, U, 0.2, 0, false, false],
   // playroom
   ['bookcaseOpenLow', 40, 46, U, 9, 2, 'mesh', true], ['cardboardBoxClosed', 60, 40, U, 5, 0, 'box', true], ['cardboardBoxOpen', 55, 20, U, 5, 1, 'mesh', true], ['loungeChair', 25, 20, U, 8, 1, 'mesh', true],
   ['televisionVintage', 64, 25, U, 7, 3, 'box', true], ['rugSquare', 42, 26, U, 0.2, 0, false, false], ['pillow', 30, 35, U, 1.5, 0, 'box', true],
   // upstairs hall
-  ['plantSmall1', 8, 40, U, 4, 0, 'box', false], ['sideTable', -8, -42, U, 7, 0, 'mesh', true],
+  ['plantSmall1', -10, 45, U, 4, 0, 'box', false], ['sideTable', -8, -42, U, 7, 0, 'mesh', true],
   // living room
   ['loungeSofa', -40, -10, 0, 8, 2, 'mesh', true], ['loungeChairRelax', -60, -30, 0, 9, 1, 'mesh', true], ['tableCoffee', -40, -24, 0, 4.5, 0, 'mesh', true], ['cabinetTelevision', -40, -46, 0, 6, 0, 'mesh', true],
   ['televisionModern', -40, -46, 6, 8, 0, false, false], ['lampRoundFloor', -64, -44, 0, 16, 0, 'mesh', true], ['bookcaseClosedWide', -22, -6, 0, 18, 3, 'box', true], ['rugRectangle', -40, -24, 0, 0.2, 0, false, false],
@@ -349,9 +356,9 @@ const FURNITURE = [
   ['kitchenCoffeeMachine', 64, 32, 9, 3, 3, false, false],
   // laundry and mudroom
   ['washer', 36, -44, 0, 9, 0, 'box', true], ['dryer', 28, -44, 0, 9, 0, 'box', true], ['coatRack', 66, -20, 10, 4, 3, false, false], ['benchCushion', 60, -44, 0, 4.5, 0, 'mesh', true],
-  ['rugDoormat', 64, -35, 0, 0.2, 1, false, false], ['trashcan', 18, -20, 0, 6, 0, 'box', true],
+  ['rugDoormat', 64, -35, 0, 0.2, 1, false, false], ['trashcan', 18, -6, 0, 6, 0, 'box', true],
   // hall
-  ['coatRackStanding', -8, -44, 0, 17, 0, 'mesh', true], ['rugDoormat', 0, -45, 0, 0.2, 0, false, false], ['plantSmall3', 8, 40, 0, 4, 0, 'box', false], ['sideTable', 8, -38, 0, 7, 0, 'mesh', true],
+  ['coatRackStanding', -8, -44, 0, 17, 0, 'mesh', true], ['rugDoormat', 0, -45, 0, 0.2, 0, false, false], ['plantSmall3', -10, 45, 0, 4, 0, 'box', false], ['sideTable', 8, -38, 0, 7, 0, 'mesh', true],
   // basement
   ['washerDryerStacked', 60, -44, Y.BF, 17, 0, 'box', true], ['cardboardBoxClosed', 40, 40, Y.BF, 5, 0, 'box', true], ['cardboardBoxClosed', 46, 40, Y.BF, 5, 1, 'box', true], ['cardboardBoxClosed', 43, 40, Y.BF + 5, 5, 0, 'box', true],
   ['cardboardBoxOpen', 20, 30, Y.BF, 5, 0, 'mesh', true], ['bookcaseOpen', -30, 46, Y.BF, 18, 2, 'mesh', true], ['desk', -20, -44, Y.BF, 8, 0, 'mesh', true], ['chair', -20, -38, Y.BF, 9, 2, 'mesh', true],
@@ -375,18 +382,24 @@ const FURNITURE = [
 async function furnish(H, scene, physics) {
   const plain = new Map(); // Kenney's unlit materials become lit ones (else they glow in the dark), shared by color
   const lit = m => { const key = (m.color ? m.color.getHexString() : '') + (m.map ? m.map.uuid : ''); if (!plain.has(key)) plain.set(key, new THREE.MeshStandardMaterial({ color: m.color, map: m.map || null, roughness: 0.8 })); return plain.get(key); };
-  const all = new THREE.Group();
+  const all = new THREE.Group(), legMat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.8 });
   await Promise.all(FURNITURE.map(async ([name, x, z, y, h, turn, collide, climb]) => {
     const o = await lib(name.includes('/') ? `${name}.glb` : `kenney-furniture/${name}.glb`);
     o.rotation.y = turn * Math.PI / 2; o.updateMatrixWorld(true);
     let b = new THREE.Box3().setFromObject(o); const s = h / Math.max(0.01, b.max.y - b.min.y); o.scale.setScalar(s); o.updateMatrixWorld(true);
-    b = new THREE.Box3().setFromObject(o); o.position.set(x - (b.min.x + b.max.x) / 2, y - b.min.y, z - (b.min.z + b.max.z) / 2); o.updateMatrixWorld(true);
+    const legs = LEGS[name] || 0;
+    b = new THREE.Box3().setFromObject(o); o.position.set(x - (b.min.x + b.max.x) / 2, y + legs - b.min.y, z - (b.min.z + b.max.z) / 2); o.updateMatrixWorld(true);
     b = new THREE.Box3().setFromObject(o);
+    if (legs) { // four feet, and a plate under the body so nothing gets up inside it
+      const w = Math.min(0.7, (b.max.x - b.min.x) / 6), ins = 0.25;
+      for (const lx of [b.min.x + ins, b.max.x - ins - w]) for (const lz of [b.min.z + ins, b.max.z - ins - w]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(w, legs, w), legMat); leg.position.set(lx + w / 2, y + legs / 2, lz + w / 2); all.add(leg); physics.staticBox({ size: [w, legs, w], pos: leg.position.toArray() }); }
+      physics.staticBox({ size: [b.max.x - b.min.x, 0.3, b.max.z - b.min.z], pos: [(b.min.x + b.max.x) / 2, y + legs + 0.15, (b.min.z + b.max.z) / 2] });
+    }
     o.traverse(m => { if (m.isMesh) { m.material = lit(m.material); m.castShadow = h > 3; m.receiveShadow = true; if (collide === 'mesh') physics.staticMesh(m); } });
     if (collide === 'trunk') { const c = b.getCenter(new THREE.Vector3()), w = (b.max.x - b.min.x) * 0.12; physics.staticBox({ size: [w, b.max.y - b.min.y, w], pos: [c.x, c.y, c.z] }); }
     if (collide === 'box') { const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()); physics.staticBox({ size: sz.toArray(), pos: c.toArray() }); }
-    if (climb) H.climbs.push(new THREE.Box3(b.min.clone().add(new THREE.Vector3(-0.6, 0, -0.6)), b.max.clone().add(new THREE.Vector3(0.6, 1.2, 0.6))));
-    H.props.push({ name, box: b }); all.add(o);
+    if (climb) H.nets.push({ min: { x: b.min.x, y: y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z }, kind: 'shell', hollow: HOLLOW.has(name), under: legs ? y + legs : 0 });
+    H.props.push({ name, box: b, floor: y, legs }); all.add(o);
   }));
   const merged = mergeStatic(all); merged.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
   scene.add(merged); H.furniture = merged; return merged;
