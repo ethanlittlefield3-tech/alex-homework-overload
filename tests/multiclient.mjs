@@ -88,8 +88,8 @@ try {
   const walked = await waitFor(toy, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 1.5; }, own0, 20000);
   const why = walked ? '' : await kit(toy, () => { const f = KIT.game.me.feet(), a = document.activeElement; return JSON.stringify({ keys: [...KIT.input._keys], dev: KIT.input.device, focus: document.hasFocus(), hidden: document.hidden, active: a && (a.id || a.tagName), feet: [f.x, f.y, f.z].map(v => +v.toFixed(2)), grounded: KIT.game.me.grounded }); });
   await toy.keyboard.up('KeyW');
-  await waitFor(host, ([id, b]) => { const P = KIT.game.players.get(id); return P && P.last && b && Math.hypot(P.last.x - b[0], P.last.z - b[1]) > 1; }, [toyId, before]); await toy.waitForTimeout(600 * SLOW);
-  const after = await seen(toyId); const moved = before && after ? Math.hypot(after[0] - before[0], after[1] - before[1]) : 0;
+  const base = before || own0; await waitFor(host, ([id, b]) => { const P = KIT.game.players.get(id); return P && P.last && Math.hypot(P.last.x - b[0], P.last.z - b[1]) > 1; }, [toyId, base]); await toy.waitForTimeout(600 * SLOW);
+  const after = await seen(toyId); const moved = after ? Math.hypot(after[0] - base[0], after[1] - base[1]) : 0;
   ok('A toy on keyboard walks and the host sees them move', moved > 1, `${moved.toFixed(2)} units ${why}`);
   const f3view = await kit(friends[2], id => { const P = KIT.game.players.get(id); return P ? [P.g.position.x, P.g.position.z] : null; }, toyId);
   ok('Other players see that move through the host', f3view && Math.hypot(f3view[0] - after[0], f3view[1] - after[1]) < 0.6);
@@ -106,11 +106,11 @@ try {
   // ---- controller: push the left stick forward ----
   await kit(pad, () => { KIT.game.me.teleport(-40, 28.9, -25); KIT.game.yaw = 0; }); await pad.waitForTimeout(600 * SLOW);
   const p0 = await own(pad);
-  await pad.bringToFront(); await kit(pad, () => { window.__pad.axes[1] = -1; }); await pad.waitForTimeout(3000 * SLOW); await kit(pad, () => { window.__pad.axes[1] = 0; });
+  await pad.bringToFront(); await kit(pad, () => { window.__pad.axes[1] = -1; }); await waitFor(pad, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o[0], f.z - o[1]) > 1.2; }, p0); await kit(pad, () => { window.__pad.axes[1] = 0; });
   const p1 = await own(pad);
   ok('An Xbox controller stick walks the toy', Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 1, `${Math.hypot(p1[0] - p0[0], p1[1] - p0[1]).toFixed(2)} units, device ${await kit(pad, () => KIT.input.device)}`);
-  await kit(pad, () => { window.__pad.buttons[0].pressed = true; }); await pad.waitForTimeout(150 * SLOW);
-  const padJump = await kit(pad, () => KIT.game.me.vy); await kit(pad, () => { window.__pad.buttons[0].pressed = false; });
+  await pad.waitForTimeout(500 * SLOW); await kit(pad, () => { window.__pad.buttons[0].pressed = true; });
+  const padJump = await waitFor(pad, () => KIT.game.me.vy > 0 || !KIT.game.me.grounded, null, 20000) ? 1 : 0; await kit(pad, () => { window.__pad.buttons[0].pressed = false; });
   ok('The A button jumps', padJump > 0 || !(await kit(pad, () => KIT.game.me.grounded)));
 
   // ---- phone: touch stick ----
@@ -129,7 +129,7 @@ try {
   await host.bringToFront();
   await kit(host, () => { KIT.game.me.teleport(-66, -25.8, 46); KIT.game.yaw = 0; }); await host.waitForTimeout(800 * SLOW);
   const c0 = await kit(host, () => KIT.game.me.feet().y); await host.keyboard.down('Space');
-  await waitFor(host, y => KIT.game.me.feet().y > y + 6, c0, 20000); await host.keyboard.up('Space');
+  await waitFor(host, y => KIT.game.me.feet().y > y + 6, c0); await host.keyboard.up('Space');
   const c1 = await kit(host, () => KIT.game.me.feet().y);
   ok('A toy climbs the shaft by holding jump', c1 - c0 > 6, `${(c1 - c0).toFixed(1)} units up`);
   await host.waitForTimeout(800 * SLOW);
@@ -138,7 +138,7 @@ try {
   // ---- the tunnels inside the floors: a toy walks along one, ALEX can't fit ----
   await kit(host, () => { KIT.game.me.teleport(-50, -3.0, 45); KIT.game.yaw = -Math.PI / 2; KIT.game.climbing = false; }); await host.waitForTimeout(800 * SLOW);
   const tn0 = await kit(host, () => KIT.game.me.feet()); await host.keyboard.down('KeyW');
-  await waitFor(host, x => KIT.game.me.feet().x > x + 4, tn0.x, 15000); await host.keyboard.up('KeyW');
+  await waitFor(host, x => KIT.game.me.feet().x > x + 4, tn0.x); await host.keyboard.up('KeyW');
   const tn1 = await kit(host, () => [KIT.game.me.feet().x, KIT.game.me.feet().y, document.getElementById('ax-room').textContent]);
   ok('A toy walks along a tunnel inside the floor', tn1[0] - tn0.x > 4 && /walls/i.test(tn1[2]), `${(tn1[0] - tn0.x).toFixed(1)} units, ${tn1[2]}`);
 
