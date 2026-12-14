@@ -142,6 +142,43 @@ try {
   await alex.click('#ax-begin', { force: true });
   const again = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && KIT.game.hunt.mode() === 'play', null, 20000)));
   ok('Play again takes everyone back to the pick, and the next round starts with every toy free', back.every(Boolean) && again.every(Boolean), back.map(Number).join('') + ' ' + again.map(Number).join(''));
+
+  // ---- round two: the tricks (cups, alarms, the fuse box, pepper, mousetraps) ----
+  const T = k => kit(alex, k => { const T = KIT.game.tricks, i = T.spots.findIndex(s => s[0] === k); return [i, ...T.pos[i]]; }, k);
+  const stOf = (p, i) => kit(p, i => KIT.game.tricks.st[i].s, i);
+  const says = (p, re) => waitFor(p, re => new RegExp(re).test(KIT.game.tricks.text), re, 20000);
+  await waitFor(alex, () => KIT.game.tricks.sent, null, 30000); await kit(alex, () => { Object.assign(KIT.game.tricks.rules, { dark: 4, sneeze: 3, snap: 3, immune: 1 }); KIT.game.hunt.rules.hold = 300; });
+  await put(alex, [40, 28.8, 30]); await put(a, [-40, 28.8, 20]);
+  // a cup
+  const cup = await T('cup'), seen0 = await kit(alex, () => KIT.game.hunt.seen);
+  await put(b, [cup[1] + 0.9, cup[2] + 0.1, cup[3]]); const cupSays = await says(b, 'cup'); await tap(b, 'KeyE');
+  const smashed = await Promise.all(all.map(p => waitFor(p, i => KIT.game.tricks.st[i].s === 1, cup[0], 15000))), heard = await waitFor(alex, n => KIT.game.hunt.seen > n, seen0, 15000);
+  ok('A toy knocks a cup off its table: it smashes on every screen, and ALEX sees where from a floor away', cupSays && smashed.every(Boolean) && heard, `${Number(cupSays)} ${smashed.map(Number).join('')} ${Number(heard)}`);
+  // a toy car's alarm
+  const car = await T('car'), seen1 = await kit(alex, () => KIT.game.hunt.seen); await put(alex, [0, 0.2, -30]);
+  await put(b, [car[1] + 1.7, car[2] + 0.1, car[3]]); const carSays = await says(b, 'alarm'); await tap(b, 'KeyE');
+  const ringing = await Promise.all(all.map(p => waitFor(p, i => KIT.game.tricks.st[i].on > performance.now(), car[0], 15000))), pinged = await waitFor(alex, n => KIT.game.hunt.seen >= n + 2, seen1, 30000);
+  ok('A toy car\'s alarm goes off for everyone and keeps showing ALEX where it is', carSays && ringing.every(Boolean) && pinged && !(await says(b, 'alarm').then(() => false, () => false)), `${Number(carSays)} ${ringing.map(Number).join('')} ${Number(pinged)}`);
+  // the fuse box
+  const fuse = await T('fuse'); await put(b, [fuse[1], -25.9, fuse[3] + 1.8]); const fuseSays = await says(b, 'lever'); await tap(b, 'KeyE');
+  const dark = await Promise.all(all.map(p => waitFor(p, () => KIT.game.tricks.dark() && KIT.game.lampK < 0.3, null, 20000))), lit = await Promise.all(all.map(p => waitFor(p, () => !KIT.game.tricks.dark() && KIT.game.lampK > 0.7, null, 40000)));
+  ok('Pulling the fuse box lever puts the house lamps out on every screen, and they come back', fuseSays && dark.every(Boolean) && lit.every(Boolean), `${Number(fuseSays)} ${dark.map(Number).join('')} ${lit.map(Number).join('')}`);
+  // pepper: ALEX sneezes, stands stuck and drops the toy in his hand
+  const pep = await T('pepper'); await put(b, [pep[1] + 0.9, pep[2] + 0.1, pep[3]]); await says(b, 'pepper'); await tap(b, 'KeyE');
+  const took = await Promise.all(all.map(p => waitFor(p, ([i, id]) => KIT.game.tricks.st[i].s === 1 && KIT.game.tricks.st[i].by === id, [pep[0], idB], 15000)));
+  await put(a, [0, 0.1, -30]); await alex.waitForTimeout(1500 * SLOW); await put(alex, [0, 0.2, -36], [0, 0.5, -30]); await alex.waitForTimeout(1000 * SLOW);
+  await grab(alex, idA); const held2 = await waitFor(a, () => KIT.game.hunt.mine().s === 'held', null, 10000);
+  await put(b, [5, 0.1, -31]); const pepSays = await says(b, 'Throw'); await tap(b, 'KeyE');
+  const sneezed = await waitFor(alex, () => KIT.game.hunt.stalled(), null, 15000), dropped = await waitFor(a, () => KIT.game.hunt.mine().s === 'free', null, 15000);
+  const az = (await kit(alex, () => KIT.game.me.feet())).z; await alex.keyboard.down('KeyW'); await frames(alex, 4); const stuck = Math.abs((await kit(alex, () => KIT.game.me.feet())).z - az) < 0.3 || !(await kit(alex, () => KIT.game.hunt.stalled())); await alex.keyboard.up('KeyW');
+  ok('Pepper thrown at ALEX makes him sneeze: he cannot walk, and the toy in his hand gets away', took.every(Boolean) && held2 && pepSays && sneezed && dropped && stuck && await stOf(alex, pep[0]) === 2, `${took.map(Number).join('')} held ${held2} says ${pepSays} sneezed ${sneezed} dropped ${dropped} stuck ${stuck}`);
+  // a mousetrap
+  const trap = await T('trap'); await put(a, [-40, 28.8, 20]); await put(b, [trap[1] + 0.9, trap[2] + 0.1, trap[3]]); await says(b, 'mousetrap'); await tap(b, 'KeyE');
+  await waitFor(b, ([i, id]) => KIT.game.tricks.st[i].s === 1 && KIT.game.tricks.st[i].by === id, [trap[0], idB], 15000);
+  await put(b, [0, 0.1, 12]); const setSays = await says(b, 'Set'); await tap(b, 'KeyE'); const set = await Promise.all(all.map(p => waitFor(p, i => KIT.game.tricks.st[i].s === 2, trap[0], 15000)));
+  await put(b, [0, 0.1, 40]); await waitFor(alex, () => !KIT.game.hunt.stalled(), null, 30000); await alex.waitForTimeout(2600); await put(alex, [0.5, 0.2, 12]);
+  const snapped = await Promise.all(all.map(p => waitFor(p, i => KIT.game.tricks.st[i].s === 3, trap[0], 20000))), caughtToe = await waitFor(alex, () => KIT.game.hunt.stalled(), null, 15000);
+  ok('A toy sets a mousetrap, and ALEX stepping on it is stuck for a moment', setSays && set.every(Boolean) && snapped.every(Boolean) && caughtToe, `says ${setSays} set ${set.map(Number).join('')} snapped ${snapped.map(Number).join('')} stuck ${caughtToe}`);
   const links1 = await Promise.all(all.map(p => kit(p, () => window.__links)));
   ok('None of it rebuilt a shader on anyone\'s screen', links1.every((n, i) => n === links0[i]), links1.map((n, i) => n - links0[i]).join(','));
 } catch (e) { ok('The test ran to the end', false, e.message.split('\n')[0]); }

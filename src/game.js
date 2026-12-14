@@ -11,6 +11,7 @@ import { slicer } from './kit/quality.js';
 import { createMover } from './move.js';
 import { GROUPS } from './furniture.js';
 import { createHunt } from './hunt.js';
+import { createTricks } from './tricks.js';
 
 // the two sizes. 1 unit = 10 cm
 export const SIZE = {
@@ -54,7 +55,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     const wanted = i => near.some(n => n[1] === i);
     for (const s of lamps) s.k = Math.max(0, Math.min(1, s.k + (wanted(s.at) ? dt : -dt) * 2.5));
     for (const [, i] of near) if (!lamps.some(s => s.at === i)) { const s = lamps.find(s => s.k === 0 && !wanted(s.at)); if (s) { s.at = i; s.l.position.set(L[i][0], L[i][1], L[i][2]); s.l.color.set(L[i][3]); s.l.distance = L[i][5]; } }
-    for (const s of lamps) s.l.intensity = s.at < 0 ? 0 : L[s.at][4] * 8 * s.k;
+    G.lampK += ((tricks.dark() ? 0 : 1) - G.lampK) * Math.min(1, dt * 4); hemi.intensity = 0.2 + 0.35 * G.lampK; // the fuse box: lamps out, and the rooms a shade darker
+    for (const s of lamps) s.l.intensity = s.at < 0 ? 0 : L[s.at][4] * 8 * s.k * G.lampK;
   }
   G.onQuality = (level, L, shChanged) => {
     moon.shadow.mapSize.set(L.map * 2, L.map * 2); if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; } moonDirty = true;
@@ -75,6 +77,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   // ----- the hunt: catching, the jar, freezing, noise (src/hunt.js) -----
   const hunt = createHunt({ G, scene, cam, physics, net, input, hud, renderer, SIZE, TOYS, TEST, toPick });
   G.hunt = hunt;
+  // ----- distractions and stalls: cups, alarms, the phone, the fuse box, pepper, mousetraps (src/tricks.js) -----
+  const tricks = createTricks({ G, scene, cam, physics, net, input, hud, hunt }); G.tricks = tricks; hunt.alsoReset = tricks.reset; G.lampK = 1;
 
   // ----- the house (built once, the same for everyone) -----
   G.build = () => {
@@ -82,7 +86,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     const tick = slicer(8), prog = p => { G.progress = Math.max(G.progress, p); paintLoad(); };
     G.loaded = false; G.progress = 0; G.loadLog = []; const log = n => G.loadLog.push([n, Math.round(performance.now())]); log('start');
     G.house = buildHouse({ scene, physics, tick, onProgress: p => prog(p * 0.8) });
-    hunt.build(); G.onQuality(quality.level, quality.L(), true); log('shell');
+    hunt.build(); tricks.build(); G.onQuality(quality.level, quality.L(), true); log('shell');
     if (TEST) { G.loaded = true; G.house.ready = Promise.resolve(); return; }
     // Everything the round will show is fetched, built and handed to the graphics card BEFORE the first frame is drawn:
     // the sky (it lights every surface), the furniture, the textures and both kinds of player. Nothing is left to hitch later.
@@ -239,14 +243,14 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!net.host) return;
     if (m.t === 'claim' && !G.roles.alex) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: from } });
     if (m.t === 'unclaim' && G.roles.alex === from) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: null } });
-    hunt.onMsg(from, m);
+    hunt.onMsg(from, m); tricks.onMsg(from, m);
   });
   net.on('hostmsg', m => {
     if (!G.running) return;
     if (m.t === 'feed') { hud.feed(m.html); return; }
     if (m.t === 'roles') { applyRoles(m.roles); return; }
     if (m.t === 'begin') { onBegin(m.roles); return; }
-    if (hunt.onHost(m)) return;
+    if (hunt.onHost(m) || tricks.onHost(m)) return;
     if (m.t !== 'snap' || net.host) return;
     const now = performance.now();
     for (const [id, x, y, z, yaw, pitch, c, l] of m.p) { if (id === net.myId) continue; const P = G.players.get(id); if (P) { P.interp.push({ x, y, z, yaw, pitch }, now); setFlags(P, c); P.light = !!l; } }
@@ -256,7 +260,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!G.running || !net.host) return;
     if (net.started) net.sendTo(id, { t: 'start', seed: G.seed });
     net.sendTo(id, { t: 'roles', roles: G.roles }); if (G.phase === 'play') net.sendTo(id, { t: 'begin', roles: G.roles });
-    hunt.onJoin(id);
+    hunt.onJoin(id); tricks.onJoin(id);
     net.broadcast({ t: 'feed', html: `<b>${esc(name(id))}</b> joined` });
   });
   net.on('leave', id => {
@@ -339,8 +343,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     // HUD: where am I, and the prompt for what I can do
     const r = roomAt(f.x, f.y + 0.5, f.z), label = r ? `${r[0]} · ${r[1]}` : '';
     if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; roomEl.classList.remove('pop'); void roomEl.offsetWidth; roomEl.classList.add('pop'); }
-    hunt.update(dt, f, sp);
-    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else hud.prompt(!toy || !mine || hunt.mine().s === 'jar' ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
+    hunt.update(dt, f, sp); tricks.update(dt, f);
+    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else if (tricks.prompt) hud.prompt(tricks.prompt, tricks.text); else hud.prompt(!toy || !mine || hunt.mine().s === 'jar' ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
     const marks = []; if (toy) for (const P of G.players.values()) if (P.id !== net.myId && P.role === 'toy') { const p = net.players.get(P.id); marks.push({ yaw: Math.atan2(-(P.g.position.x - f.x), -(P.g.position.z - f.z)), color: p ? p.color : 0xffffff }); }
     hud.compass(G.yaw, marks);
     const myP = G.players.get(net.myId); if (myP) { myP.g.position.set(f.x, f.y, f.z); myP.g.rotation.y = G.yaw; }
@@ -360,7 +364,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (G.role === 'alex') { torch = G.light; G.torch.position.copy(cam.position).add(V1.set(1.2, -1.5, 0).applyEuler(cam.rotation)); G.torchTarget.position.copy(cam.position).add(V1.set(0, 0, -20).applyEuler(cam.rotation)); }
     else if (alexP && alexP.s) { const s = alexP.s; E1.set(s.pitch, s.yaw, 0, 'YXZ'); V2.set(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); torch = alexP.light; G.torch.position.copy(V2).add(V1.set(1.2, -1.5, -1).applyEuler(E1)); G.torchTarget.position.copy(V2).add(V1.set(0, 0, -20).applyEuler(E1)); }
     if (mode === 'gone') hunt.spectate(dt);
-    hunt.after(dt);
+    hunt.after(dt); tricks.after(dt);
     lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); draw();
   };
   // the flashlight and a toy's glow fade on and off (they are never taken out of the scene: see the lamps above)

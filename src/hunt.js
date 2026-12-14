@@ -22,7 +22,7 @@ export const RULES = {
   stompR: 16, stompCd: 7, stun: 1.7,
   yellCd: 30, grabCd: 0.9, spotCd: 2.5, mark: 3.5,
   decoys: 22,
-  hear: [0, 60, 110], // how far ALEX hears a quiet and a loud noise
+  hear: [0, 60, 110, 2000], // how far ALEX hears a quiet noise, a loud one, and a smash or an alarm (the whole house)
 };
 const SEE = 0xffff0002; // a ray that walls and furniture stop, but no player's body and none of ALEX's own plain boxes
 const FREE = { s: 'free', k: 0 };
@@ -48,6 +48,10 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   // what a sight line from o along d runs into within max, or null. My own body never blocks it
   const see = (o, d, max) => world.castRay(new RAPIER.Ray(o, d), Math.max(0.1, max), true, undefined, SEE, G.me ? G.me.col : undefined);
   H.of = of; H.rules = RULES; H.jar = JAR; H.aim = () => aim(); H.mine = my; // (aim and mine are for the tests)
+  // for the tricks (src/tricks.js): who and where, a noise ALEX hears from anywhere, a fist that opens, and ALEX stuck for a while
+  H.alexId = alexId; H.name = name; H.heldId = heldId; H.stallEnd = 0; H.stalled = () => performance.now() < H.stallEnd;
+  H.boom = (x, y, z) => { const A = alexId(); if (net.host && A) net.sendTo(A, { t: 'fx', k: 'noise', x, y, z, l: 3 }); };
+  H.release = id => { if (!net.host || of(id).s !== 'held') return; H.st[id] = { s: 'free', k: H.st[id].k }; cast({ k: 'slip', id }); push(); };
 
   // ---------- things in the scene: the jar, ripples, marks, bits of stuffing (all made before the shaders are prepared) ----------
   H.build = () => {
@@ -81,13 +85,14 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   };
   function canvasTex(draw) { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d')); return new THREE.CanvasTexture(c); }
   let bannerT = 0;
+  H.say = (...a) => banner(...a);
   function banner(title, text = '', secs = 3.2, cls = '') { if (!H.banner) return; H.banner.className = 'on ' + cls; H.banner.querySelector('h2').textContent = title; H.banner.querySelector('p').textContent = text; bannerT = secs; }
 
   // ---------- the host's side ----------
   const holdLeft = () => Math.max(0, Math.ceil((H.holdEnd - performance.now()) / 1000));
   const push = () => net.broadcast({ t: 'hunt', st: H.st, hold: holdLeft() });
   const cast = m => net.broadcast({ t: 'fx', ...m });
-  const posOf = id => id === net.myId ? (G.me ? G.me.feet() : null) : (G.players.get(id) || {}).last || null;
+  const posOf = H.posOf = id => id === net.myId ? (G.me ? G.me.feet() : null) : (G.players.get(id) || {}).last || null;
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   function check() {
     const toys = [...net.players.keys()].filter(id => id !== alexId());
@@ -205,6 +210,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   }
   H.reset = () => {
     if (H.note) { H.noteText = ''; H.note.classList.remove('on'); }
+    H.stallEnd = 0; if (H.alsoReset) H.alsoReset();
     H.st = {}; H.over = false; H.resc = {}; H.stamina = 1; H.frozen = false; H.stun = 0; H.twist = 0; H.eatT = 0; H.grabT = H.stompT = H.yellT = 0; H.marks.clear(); H.eating.clear(); H.watchId = null; H.holdEnd = 0;
     for (const P of G.players.values()) if (P.id !== net.myId) P.g.visible = true;
     if (H.black) H.black.classList.remove('on'); if (showResults.close) showResults.close(); hud.timer(null); hud.prompt(null);
@@ -232,13 +238,14 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     for (const c of list) { if (!see(cam.position, c.dir, c.d - 0.5)) return c.ref; }
     return null;
   }
-  function ripple(x, y, z, l, d) { const r = H.ripples.find(r => r.t <= 0) || H.ripples[0]; r.s.position.set(x, y + 0.5, z); r.t = 1.4; r.size = (l > 1 ? 5 : 3) + d * 0.05; r.s.visible = true; }
+  function ripple(x, y, z, l, d) { const r = H.ripples.find(r => r.t <= 0) || H.ripples[0]; r.s.position.set(x, y + 0.5, z); r.t = 1.4; r.size = (l > 2 ? 8 : l > 1 ? 5 : 3) + d * 0.05; r.s.visible = true; }
+  H.burst = at => burst(at);
   function burst(at) { for (const b of H.bits) { b.m.position.copy(at); b.v.set((Math.random() - 0.5) * 9, 3 + Math.random() * 8, (Math.random() - 0.5) * 9); b.t = 1.6 + Math.random(); b.m.visible = true; } }
 
   // a toy calls this when it makes a sound (1 quiet, 2 loud)
   H.noise = (l, f) => { if (G.role !== 'toy' || my().s !== 'free' || H.noiseT > 0 || !alexId()) return; H.noiseT = 0.3; H.loud = Math.max(H.loud, l / 2); net.send({ t: 'noise', x: +f.x.toFixed(1), y: +f.y.toFixed(1), z: +f.z.toFixed(1), l }); };
   // how my body may move this frame: 'play' as usual, 'still' no walking (frozen, knocked over), 'held' in ALEX's hand, 'gone' eaten: watching
-  H.mode = () => { const s = my().s; return G.role === 'toy' && s === 'eaten' ? (H.eatT > 0 ? 'held' : 'gone') : G.role === 'toy' && s === 'held' ? 'held' : H.frozen || H.stun > 0 ? 'still' : 'play'; };
+  H.mode = () => { const s = my().s; return G.role === 'toy' && s === 'eaten' ? (H.eatT > 0 ? 'held' : 'gone') : G.role === 'toy' && s === 'held' ? 'held' : H.frozen || H.stun > 0 || H.stalled() ? 'still' : 'play'; };
   H.flags = () => (H.frozen ? 2 : 0) | (H.stun > 0 ? 4 : 0);
 
   // ---------- every frame of a round, for my own player. f: my feet, sp: my speed ----------
@@ -276,12 +283,12 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       if (holding) { prompt = 'grab'; text = nearJar ? 'Put it in the jar' : 'Carry it to the jar on the kitchen island'; }
       else if (target) { prompt = 'grab'; text = 'Grab'; }
       hud.timer(holding ? RULES.hold - (performance.now() - H.heldAt) / 1000 : null);
-      if (input.pressed('grab') && H.grabT <= 0) {
+      if (H.stalled()) { prompt = null; } else if (input.pressed('grab') && H.grabT <= 0) {
         if (holding) { if (nearJar) { net.send({ t: 'jar' }); H.grabT = 0.5; } }
         else { H.grabT = RULES.grabCd; H.swing = 0.25; sfx('whoosh'); net.send({ t: 'grab', ...(target || {}) }); if (!target) G.dip = Math.max(G.dip, 0.6); }
       }
-      if (input.pressed('stomp') && H.stompT <= 0) { H.stompT = RULES.stompCd; G.dip = 1.8; net.send({ t: 'stomp' }); }
-      if (input.pressed('yell') && H.yellT <= 0) { H.yellT = RULES.yellCd; net.send({ t: 'yell' }); G.shake = 0.5; }
+      if (!H.stalled() && input.pressed('stomp') && H.stompT <= 0) { H.stompT = RULES.stompCd; G.dip = 1.8; net.send({ t: 'stomp' }); }
+      if (!H.stalled() && input.pressed('yell') && H.yellT <= 0) { H.yellT = RULES.yellCd; net.send({ t: 'yell' }); G.shake = 0.5; }
     }
     const note = toy && s === 'jar' ? 'In the jar. A friend can twist the lid to let you out.' : ''; if (note !== H.noteText) { H.noteText = note; H.note.textContent = note; H.note.classList.toggle('on', !!note); }
     H.prompt = prompt; H.text = text; H.twistBar = H.twist;

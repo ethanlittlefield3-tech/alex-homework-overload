@@ -13,7 +13,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'warning' || m.type() === 'error') console.log('[page]', m.text()); });
 await page.addInitScript(() => localStorage.setItem('nk-quality', 'high'));
-await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&autohost=1&name=Ethan&code=SHOTS`);
+await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&autohost=1&name=Tester&code=SHOTS`);
 await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 });
 await page.click('#nk-start', { force: true });
 await page.waitForFunction(() => KIT.game.running, null, { timeout: 60000 });
