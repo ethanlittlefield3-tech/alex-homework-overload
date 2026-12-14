@@ -1,0 +1,140 @@
+// ---------- the hunt, played by three headless players: ALEX (the host) and two toys. node tests/hunt.mjs (after npm run build) ----------
+// Checks grabbing, the jar, the rescue, being eaten and watching, the round ending and starting again, freezing, noise,
+// the flashlight, stomp and yell. The pages run the real house with its furniture, small and at low quality.
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { serve } from '../tools/serve.mjs';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const PORT = 8093, CODE = 'HUNTQ', SLOW = Math.max(1, +process.env.TEST_SLOW || 1);
+const BASE = `http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off`;
+mkdirSync('tests/out', { recursive: true });
+const peer = spawn(process.execPath, ['tools/peerserver.cjs'], { stdio: 'ignore' }); const http = serve('dist', PORT);
+await new Promise(r => setTimeout(r, 800));
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
+const results = [], errors = []; const ok = (name, pass, info = '') => { results.push({ name, pass }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${info !== '' ? '  (' + info + ')' : ''}`); };
+async function open(name, url) {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 200 } });
+  await ctx.addInitScript(() => { localStorage.setItem('nk-quality', 'low'); window.__links = 0; const L = WebGL2RenderingContext.prototype.linkProgram; WebGL2RenderingContext.prototype.linkProgram = function (p) { window.__links++; return L.call(this, p); }; });
+  const page = await ctx.newPage(); page.on('pageerror', e => errors.push(`${name}: ${e.message}`)); page.setDefaultTimeout(30000 * SLOW);
+  await page.goto(url, { timeout: 60000 * SLOW }); await page.waitForFunction(() => window.KIT && KIT.net, null, { timeout: 60000 * SLOW }); return page;
+}
+const waitFor = async (page, fn, arg, ms = 30000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 100 }); return true; } catch { return false; } };
+const kit = (page, fn, arg) => page.evaluate(fn, arg);
+const tap = async (page, key, ms = 350) => { await page.keyboard.down(key); await page.waitForTimeout(ms * SLOW); await page.keyboard.up(key); };
+// put a player somewhere, looking at a point
+const put = (page, at, look) => kit(page, ([at, look]) => { const G = KIT.game; G.me.teleport(at[0], at[1], at[2]); if (look) { const eye = G.sizes[G.role].eye, dx = look[0] - at[0], dy = look[1] - (at[1] + eye), dz = look[2] - at[2]; G.yaw = Math.atan2(-dx, -dz); G.pitch = Math.atan2(dy, Math.hypot(dx, dz)); } }, [at, look]);
+const state = (page, id) => kit(page, id => KIT.game.hunt.of(id).s, id);
+
+try {
+  const alex = await open('alex', `${BASE}&autohost=1&name=Alex&code=${CODE}`);
+  await waitFor(alex, c => KIT.net.code === c, CODE);
+  const a = await open('toyA', `${BASE}&room=${CODE}&autojoin=1&name=Ann`), b = await open('toyB', `${BASE}&room=${CODE}&autojoin=1&name=Bo`);
+  const all = [alex, a, b];
+  await Promise.all(all.map(p => waitFor(p, () => KIT.net.players.size === 3)));
+  await alex.click('#nk-start', { force: true });
+  await Promise.all(all.map(p => waitFor(p, () => KIT.game.running && KIT.game.loaded, null, 120000)));
+  await kit(alex, () => KIT.game.claimAlex()); await Promise.all(all.map(p => waitFor(p, () => !!KIT.game.roles.alex)));
+  await kit(alex, () => KIT.game.begin());
+  ok('Three players are in the house: ALEX and two toys', (await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me)))).every(Boolean), (await Promise.all(all.map(p => kit(p, () => KIT.game.role)))).join(','));
+  const [idA, idB] = await Promise.all([a, b].map(p => kit(p, () => KIT.net.myId)));
+  const links0 = await Promise.all(all.map(p => waitFor(p, () => KIT.game.hunt.decoys.length > 10 && KIT.game.hunt.decoys.every(d => d.g && d.g.parent && d.g.parent.parent)).then(() => kit(p, () => window.__links))));
+  const dec = await Promise.all(all.map(p => kit(p, () => KIT.game.hunt.decoys.map(d => d.raw.slice(0, 3).join(',')).join(';'))));
+  ok('Decoy toys stand about the house, the same ones on every screen', dec[0].split(';').length >= 15 && dec[0] === dec[1] && dec[1] === dec[2], dec[0].split(';').length + ' decoys');
+  await alex.waitForTimeout(1500 * SLOW);
+  ok('ALEX sees no names floating over the toys, and the toys still see each other\'s', await kit(alex, () => [...KIT.game.players.values()].filter(P => P.role === 'toy').every(P => P.tag && !P.tag.visible)) && await kit(a, id => KIT.game.players.get(id).tag.visible, idB));
+
+  // ---- out of reach, then in reach ----
+  await put(a, [0, 0.1, -20]); await put(b, [40, 28.8, 30]); await put(alex, [0, 0.2, -36], [0, 0.5, -20]); await alex.waitForTimeout(1500 * SLOW);
+  await tap(alex, 'KeyE'); await alex.waitForTimeout(800 * SLOW);
+  ok('A toy out of arm\'s reach is not caught', await state(alex, idA) === 'free' && await kit(alex, () => KIT.game.hunt.aim() === null));
+  await put(a, [0, 0.1, -30]); await alex.waitForTimeout(1200 * SLOW); await put(alex, [0, 0.2, -36], [0, 0.5, -30]); await alex.waitForTimeout(1000 * SLOW);
+  const aimed = await kit(alex, () => KIT.game.hunt.aim()); await tap(alex, 'KeyE');
+  const held = await Promise.all(all.map(p => waitFor(p, id => KIT.game.hunt.of(id).s === 'held', idA, 10000)));
+  ok('ALEX grabs the toy he is looking at within reach, and everyone knows', held.every(Boolean) && aimed && aimed.id === idA, held.map(Number).join(''));
+  await b.waitForTimeout(1200 * SLOW);
+  const inHand = await kit(b, ([idA, idX]) => { const A = KIT.game.players.get(idA), X = KIT.game.players.get(idX); return A.g.position.distanceTo(X.g.position.clone().setY(X.g.position.y + 15)); }, [idA, await kit(alex, () => KIT.net.myId)]);
+  ok('The caught toy rides in ALEX\'s hand on the other toy\'s screen', inHand < 9, inHand.toFixed(1) + ' from his chest');
+  ok('The caught toy cannot walk away', await kit(a, () => KIT.game.hunt.mode()) === 'held');
+
+  // ---- the jar ----
+  await put(alex, [36, 0.2, 15], [36, 9, 24]); await alex.waitForTimeout(1500 * SLOW);
+  const promptJar = await kit(alex, () => KIT.game.hunt.text); await tap(alex, 'KeyE');
+  const jarred = await Promise.all(all.map(p => waitFor(p, id => KIT.game.hunt.of(id).s === 'jar', idA, 10000)));
+  await a.waitForTimeout(1000 * SLOW); await a.keyboard.down('KeyW'); await a.waitForTimeout(2000 * SLOW); await a.keyboard.up('KeyW');
+  const inJar = await kit(a, () => { const f = KIT.game.me.feet(), J = KIT.game.hunt.jar; return [Math.hypot(f.x - J.x, f.z - J.z), f.y - J.y]; });
+  ok('At the kitchen island ALEX puts the toy in the jar, and the glass holds it', jarred.every(Boolean) && /jar/.test(promptJar) && inJar[0] < 1.7 && Math.abs(inJar[1]) < 0.5, `${inJar[0].toFixed(2)} from the middle, ${inJar[1].toFixed(2)} above its floor`);
+
+  // ---- the rescue ----
+  await put(b, [38.7, 8.4, 24], [36, 9, 24]); await b.waitForTimeout(1500 * SLOW);
+  const promptLid = await kit(b, () => KIT.game.hunt.text); await b.keyboard.down('KeyE');
+  const freed = await waitFor(a, () => KIT.game.hunt.mine().s === 'free', null, 20000); await b.keyboard.up('KeyE'); await a.waitForTimeout(1200 * SLOW);
+  const out = await kit(a, () => { const f = KIT.game.me.feet(), J = KIT.game.hunt.jar; return [Math.hypot(f.x - J.x, f.z - J.z), f.y - J.y]; });
+  ok('A friend twists the lid and the jarred toy is out on the island', freed && /lid/.test(promptLid) && out[0] > 1.7 && out[1] > -0.5, `${out[0].toFixed(2)} from the middle, ${out[1].toFixed(2)} above the island`);
+
+  // ---- freeze ----
+  await put(b, [0, 0.1, 30]); await b.waitForTimeout(800 * SLOW); const z0 = (await kit(b, () => KIT.game.me.feet())).z;
+  await b.keyboard.down('KeyQ'); await b.keyboard.down('KeyW'); await b.waitForTimeout(2000 * SLOW);
+  const fr = await kit(b, () => [KIT.game.hunt.frozen, KIT.game.hunt.stamina, KIT.game.me.feet().z]), seenFrozen = await waitFor(alex, id => KIT.game.players.get(id).frozen, idB, 5000);
+  await b.keyboard.up('KeyQ'); await b.keyboard.up('KeyW'); await b.waitForTimeout(600 * SLOW);
+  ok('A toy holding freeze stands still like a decoy while the bar drains, and ALEX\'s screen shows it stiff', fr[0] && fr[1] < 0.95 && Math.abs(fr[2] - z0) < 0.3 && seenFrozen && !(await kit(b, () => KIT.game.hunt.frozen)), `bar ${fr[1].toFixed(2)}, moved ${Math.abs(fr[2] - z0).toFixed(2)}`);
+
+  // ---- noise ----
+  await put(alex, [0, 0.2, -10], [0, 0.5, 30]); await put(b, [0, 0.1, 40], [0, 0.5, -40]); await b.waitForTimeout(800 * SLOW);
+  const n0 = await kit(alex, () => KIT.game.hunt.seen);
+  await b.keyboard.down('KeyC'); await b.keyboard.down('KeyW'); await b.waitForTimeout(2500 * SLOW); await b.keyboard.up('KeyC'); const n1 = await kit(alex, () => KIT.game.hunt.seen);
+  await b.keyboard.down('ShiftLeft'); await waitFor(alex, n => KIT.game.hunt.seen > n, n1, 8000); await b.keyboard.up('ShiftLeft'); await b.keyboard.up('KeyW'); const n2 = await kit(alex, () => KIT.game.hunt.seen);
+  ok('Sneaking is silent; running shows ALEX a ripple where the noise was', n1 === n0 && n2 > n1, `${n1 - n0} sneaking, ${n2 - n1} running`);
+
+  // ---- the flashlight ----
+  await put(alex, [0, 0.2, -44], [0, 0.5, -29]); await put(a, [-4, 0.1, -30], [9, 0.5, -30]); await put(b, [2, 0.1, -27]); await alex.waitForTimeout(1500 * SLOW);
+  await waitFor(alex, () => KIT.game.hunt.marks.size === 0, null, 30000); // marks from Bo's run have faded
+  await a.keyboard.down('KeyW'); const marked = await waitFor(alex, id => KIT.game.hunt.marks.has(id), idA, 8000); await a.keyboard.up('KeyW');
+  ok('A toy that moves in the flashlight beam is spotted; one standing still beside it is not', marked && !(await kit(alex, id => KIT.game.hunt.marks.has(id), idB)));
+
+  // ---- stomp ----
+  await put(a, [0, 0.1, -30]); await put(b, [40, 28.8, 30]); await put(alex, [0, 0.2, -38], [0, 0.5, -30]); await a.waitForTimeout(1200 * SLOW);
+  await tap(alex, 'KeyQ'); const down = await waitFor(a, () => KIT.game.hunt.stun > 0, null, 6000);
+  ok('A stomp knocks over the toy near ALEX, not the one upstairs', down && await kit(a, () => KIT.game.hunt.mode()) === 'still' && !(await kit(b, () => KIT.game.hunt.stun > 0)));
+  await a.waitForTimeout(2200 * SLOW);
+
+  // ---- yell ----
+  await put(b, [0, 28.8, 40], [0, 28.8, -40]); await b.waitForTimeout(600 * SLOW); await b.keyboard.down('ShiftLeft'); await b.keyboard.down('KeyW'); await b.waitForTimeout(1200 * SLOW);
+  await tap(alex, 'KeyR'); const yelled = await waitFor(alex, id => KIT.game.hunt.marks.has(id), idB, 6000); await b.keyboard.up('ShiftLeft'); await b.keyboard.up('KeyW');
+  ok('A yell reveals a toy that is running', yelled);
+
+  // ---- a toy that wriggles free ----
+  await kit(alex, () => { KIT.game.hunt.rules.hold = 4; });
+  await put(b, [20, 28.8, 30]); await put(a, [0, 0.1, -30]); await a.waitForTimeout(1200 * SLOW);
+  // (Ann was caught once already: a second catch eats her. Bo has not been caught: use him for the slip)
+  await put(b, [0, 0.1, -30]); await put(a, [40, 28.8, 30]); await alex.waitForTimeout(1500 * SLOW); await put(alex, [0, 0.2, -36], [0, 0.5, -30]); await alex.waitForTimeout(1000 * SLOW);
+  await tap(alex, 'KeyE'); const heldB = await waitFor(b, () => KIT.game.hunt.mine().s === 'held', null, 8000), slipped = await waitFor(b, () => KIT.game.hunt.mine().s === 'free', null, 12000);
+  ok('A toy ALEX does not get to the jar in time wriggles free', heldB && slipped, `held ${heldB}, slipped ${slipped}`);
+  await kit(alex, () => { KIT.game.hunt.rules.hold = 30; });
+
+  // ---- caught again: eaten, then watching ----
+  await put(b, [40, 28.8, 30]); await put(a, [0, 0.1, -30]); await alex.waitForTimeout(1500 * SLOW); await put(alex, [0, 0.2, -36], [0, 0.5, -30]); await alex.waitForTimeout(1000 * SLOW);
+  await tap(alex, 'KeyE'); const eaten = await Promise.all(all.map(p => waitFor(p, id => KIT.game.hunt.of(id).s === 'eaten', idA, 10000)));
+  const watching = await waitFor(a, () => KIT.game.hunt.mode() === 'gone' && !!KIT.game.hunt.watchId, null, 12000);
+  ok('A toy caught a second time is eaten, vanishes from the others\' screens and watches from a spectator camera', eaten.every(Boolean) && watching && await waitFor(b, id => !KIT.game.players.get(id).g.visible, idA, 6000));
+  await a.screenshot({ path: 'tests/out/hunt-spectator.png' });
+
+  // ---- the last toy caught: the round ends ----
+  await put(b, [0, 0.1, -30]); await alex.waitForTimeout(1500 * SLOW); await put(alex, [0, 0.2, -36], [0, 0.5, -30]); await alex.waitForTimeout(1000 * SLOW);
+  await tap(alex, 'KeyE'); await waitFor(alex, id => KIT.game.hunt.of(id).s === 'eaten' || KIT.game.hunt.of(id).s === 'held', idB, 8000);
+  if (await state(alex, idB) === 'held') { await put(alex, [36, 0.2, 15], [36, 9, 24]); await alex.waitForTimeout(1500 * SLOW); await tap(alex, 'KeyE'); }
+  const done = await Promise.all(all.map(p => waitFor(p, () => !!document.getElementById('nk-results'), null, 20000)));
+  ok('When every toy is in the jar or eaten the round ends with the results on every screen', done.every(Boolean), done.map(Number).join(''));
+  await alex.screenshot({ path: 'tests/out/hunt-results.png' });
+  await alex.waitForTimeout(1200 * SLOW); await alex.click('#nk-results [data-v="again"]', { force: true });
+  const back = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'pick' && !!document.getElementById('ax-pick') && !document.getElementById('nk-results') && Object.keys(KIT.game.hunt.st).length === 0, null, 15000)));
+  await alex.click('#ax-begin', { force: true });
+  const again = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && KIT.game.hunt.mode() === 'play', null, 20000)));
+  ok('Play again takes everyone back to the pick, and the next round starts with every toy free', back.every(Boolean) && again.every(Boolean), back.map(Number).join('') + ' ' + again.map(Number).join(''));
+  const links1 = await Promise.all(all.map(p => kit(p, () => window.__links)));
+  ok('None of it rebuilt a shader on anyone\'s screen', links1.every((n, i) => n === links0[i]), links1.map((n, i) => n - links0[i]).join(','));
+} catch (e) { ok('The test ran to the end', false, e.message.split('\n')[0]); }
+ok('No page threw an error', errors.length === 0, errors.join(' | '));
+const pass = results.filter(r => r.pass).length; console.log(`\n${pass} of ${results.length} passed`);
+await browser.close(); http.close(); peer.kill(); process.exit(pass === results.length ? 0 : 1);

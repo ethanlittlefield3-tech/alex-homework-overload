@@ -96,7 +96,7 @@ export function layout({ Y, SPOTS }) {
   N('kitchenSink', 30.5); put('trashcan', 37, 45.2);
   for (const x of [27.7, 36, 44.3]) { put('kitchenBar', x, 22, 0); put('kitchenBar', x, 26.1, 2); }
   base = { x: 36, z: 24, top: sz('kitchenBar')[1], turn: 0 };
-  on('z:plate', -8, 0, { s: 0.5 }); on('z:fork', -10.5, 0, { s: 0.6 }); on('z:glass-cup', -6, 1.6, { s: 0.7 }); on('z:bowl', 0, 0, { s: 1.3 }); on('z:knife', 5, -1, { s: 0.6 }); on('z:milkjar', 9, 0.6, { s: 0.6 }); on('z:tea-cup', 6.5, 1.5, { s: 0.6 });
+  on('z:plate', -8, 0, { s: 0.5 }); on('z:fork', -10.5, 0, { s: 0.6 }); on('z:glass-cup', -6, 1.6, { s: 0.7 }); on('z:bowl', -3.2, -1.6, { s: 0.9 }); on('z:knife', 5, -1, { s: 0.6 }); // the middle of the island is kept clear for the jar (src/hunt.js) on('z:milkjar', 9, 0.6, { s: 0.6 }); on('z:tea-cup', 6.5, 1.5, { s: 0.6 });
   for (const x of [30, 37, 44]) put('stoolBar', x, 16.6, 0);
   W('table', 10); on('z:plate', 0, -4, { s: 0.5 }); on('z:plate', 0, 4, { s: 0.5 }); on('z:tea-cup', 1.6, -1, { s: 0.6 }); on('z:spoon', -2, 4, { s: 0.6 });
   put('chair', 25, 6, 3); put('chair', 25, 14, 3);

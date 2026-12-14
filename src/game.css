@@ -22,3 +22,14 @@ body.ax-loading #cv { opacity: 0; }
 #nk-hud.ax-dim { animation: ax-dim 1.5s 12s forwards; }
 @keyframes ax-dim { to { opacity: .28; } }
 @media (prefers-reduced-motion: reduce) { #ax-room.pop { animation: none; } #cv { transition: none; } }
+/* ---------- the hunt ---------- */
+#ax-banner { position: fixed; left: 50%; top: 24%; transform: translate(-50%, -8px); z-index: 12; text-align: center; pointer-events: none; opacity: 0; transition: opacity .35s, transform .35s; max-width: 86vw; }
+#ax-banner.on { opacity: 1; transform: translate(-50%, 0); }
+#ax-banner h2 { margin: 0; font-size: clamp(28px, 6vw, 54px); letter-spacing: .12em; color: #ffd23f; text-shadow: 0 3px 0 #0e1512, 0 0 24px rgba(0, 0, 0, .6); }
+#ax-banner.bad h2 { color: #ff6a4c; } #ax-banner.good h2 { color: #9dff5a; }
+#ax-banner p { margin: 6px 0 0; font-size: 15px; color: #edf3ea; text-shadow: 0 2px 0 #0e1512; }
+#ax-black { position: fixed; inset: 0; z-index: 11; background: #000; opacity: 0; pointer-events: none; transition: opacity .8s; }
+#ax-black.on { opacity: 1; }
+/* each side sees only its own touch buttons */
+body[data-role="alex"] #nk-touch .tb[data-act="jump"], body[data-role="alex"] #nk-touch .tb[data-act="freeze"],
+body[data-role="toy"] #nk-touch .tb[data-act="light"], body[data-role="toy"] #nk-touch .tb[data-act="stomp"], body[data-role="toy"] #nk-touch .tb[data-act="yell"] { display: none; }

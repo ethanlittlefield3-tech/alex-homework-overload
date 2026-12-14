@@ -10,6 +10,7 @@ import { buildHouse, roomAt, ROOMS, SPOTS, Y } from './house.js';
 import { slicer } from './kit/quality.js';
 import { createMover } from './move.js';
 import { GROUPS } from './furniture.js';
+import { createHunt } from './hunt.js';
 
 // the two sizes. 1 unit = 10 cm
 export const SIZE = {
@@ -23,6 +24,10 @@ export const ACTIONS = {
   sprint: { keys: ['ShiftLeft', 'ShiftRight'], pad: 'LB', touch: 'RUN' },
   crouch: { keys: ['KeyC', 'ControlLeft'], pad: 'B', touch: 'LOW' }, // toys: sneak, or slide down while climbing. ALEX: crouch to look under things
   light: { keys: ['KeyF'], pad: 'Y', touch: 'LIGHT' },          // ALEX: flashlight on or off
+  grab: { keys: ['KeyE'], mouse: 0, pad: 'RT', touch: 'GRAB' },  // ALEX: grab the toy he is looking at, or put it in the jar. Toys: hold to twist the jar's lid
+  freeze: { keys: ['KeyQ'], pad: 'X', touch: 'FREEZE' },         // toys: hold to stand stiff like a decoy toy
+  stomp: { keys: ['KeyQ'], pad: 'X', touch: 'STOMP' },           // ALEX: knock nearby toys over
+  yell: { keys: ['KeyR'], pad: 'RB', touch: 'YELL' },            // ALEX: shake every toy's screen and reveal the ones running
   pause: { keys: ['Escape'], pad: 'MENU' },
 };
 
@@ -67,13 +72,17 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls;
   }
 
+  // ----- the hunt: catching, the jar, freezing, noise (src/hunt.js) -----
+  const hunt = createHunt({ G, scene, cam, physics, net, input, hud, renderer, SIZE, TOYS, TEST, toPick });
+  G.hunt = hunt;
+
   // ----- the house (built once, the same for everyone) -----
   G.build = () => {
     if (G.house) return;
     const tick = slicer(8), prog = p => { G.progress = Math.max(G.progress, p); paintLoad(); };
     G.loaded = false; G.progress = 0; G.loadLog = []; const log = n => G.loadLog.push([n, Math.round(performance.now())]); log('start');
     G.house = buildHouse({ scene, physics, tick, onProgress: p => prog(p * 0.8) });
-    G.onQuality(quality.level, quality.L(), true); log('shell');
+    hunt.build(); G.onQuality(quality.level, quality.L(), true); log('shell');
     if (TEST) { G.loaded = true; G.house.ready = Promise.resolve(); return; }
     // Everything the round will show is fetched, built and handed to the graphics card BEFORE the first frame is drawn:
     // the sky (it lights every surface), the furniture, the textures and both kinds of player. Nothing is left to hitch later.
@@ -126,7 +135,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (P.look) P.g.remove(P.look); P.anim = null;
     const look = new THREE.Group(); P.look = look; P.g.add(look);
     const cap = new THREE.Mesh(new THREE.CapsuleGeometry(S.r, S.h - S.r * 2, 4, 10), new THREE.MeshStandardMaterial({ color: role === 'alex' ? 0x9b3b2b : p.color, roughness: 0.6 })); cap.position.y = S.h / 2; cap.castShadow = true; look.add(cap);
-    if (P.id !== net.myId) look.add(tag(p.name, p.color, role === 'alex'));
+    P.tag = null; if (P.id !== net.myId) look.add(P.tag = tag(p.name, p.color, role === 'alex'));
     if (TEST) return;
     const seat = Math.max(0, [...net.players.keys()].indexOf(P.id)), want = role;
     const load = role === 'alex' ? lib('mixamo/boss.glb') : lib(`kenney-mini-characters/${TOYS[seat % TOYS.length]}.glb`);
@@ -162,7 +171,9 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     G.mv = createMover({ body: G.me, S, gravity: physics.gravity, nets: role === 'toy' ? () => (G.house ? G.house.nets : []) : null });
     const tp = G.me.teleport; G.me.teleport = (x, y, z) => { tp(x, y, z); G.mv.teleported(); };
     G.yaw = yaw; G.pitch = 0; G.climbing = false; G.eyeH = S.eye; G.footY = pos[1]; G.dip = 0; G.kick = 0;
-    cam.near = S.near; cam.updateProjectionMatrix();
+    cam.near = S.near; cam.updateProjectionMatrix(); G.lowT = 0;
+    // each side sees its own buttons and prompts
+    document.body.dataset.role = role; ACTIONS.grab.touch = role === 'alex' ? 'GRAB' : 'USE'; const gb = document.querySelector('#nk-touch .tb[data-act="grab"]'); if (gb) gb.textContent = ACTIONS.grab.touch;
     const mine = G.players.get(net.myId); if (mine && mine.role !== role) { mine.role = role; dress(mine); }
     G.onHints && G.onHints();
     hud.feed(role === 'alex' ? 'You are <b>ALEX</b>. Find your toys.' : 'You are a <b>toy</b>. Climb out of the chest.');
@@ -173,7 +184,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     for (const P of G.players.values()) { const r = roles.alex === P.id ? 'alex' : 'toy'; if (P.role !== r) { P.role = r; dress(P); P.interp = new Interp(110); } }
     const mine = roles.alex === net.myId ? 'alex' : 'toy';
     if (G.phase === 'play' && mine !== G.role) spawn(mine);
-    paintPick();
+    hunt.onRoles(); paintPick();
   }
 
   // ----- the role pick: before the round, everyone sees who is ALEX; the host begins -----
@@ -196,6 +207,11 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     b.textContent = mine ? 'Be a toy instead' : taken ? 'ALEX is taken' : 'Be ALEX'; b.disabled = !!taken;
     const begin = pick.querySelector('#ax-begin'); begin.classList.toggle('hide', !net.host); begin.disabled = !G.loaded;
     pick.querySelector('#ax-wait').textContent = !G.loaded ? 'Building the house…' : net.host ? (G.roles.alex ? '' : 'Nobody is ALEX yet: you can still begin and explore the house.') : 'Waiting for the host to begin.';
+  }
+  // back to the role pick after a round
+  function toPick() {
+    G.phase = 'pick'; if (G.me) { G.me.free(); G.me = null; }
+    input.wantLock = false; input.unlockPointer(); input.showTouch(false); hud.prompt(null); hud.timer(null); delete document.body.dataset.role; showPick();
   }
   const hidePick = () => { if (!pick) return; pick.remove(); pick = null; input.menu(null); };
   G.claimAlex = () => net.send({ t: 'claim' }); // for the tests
@@ -223,29 +239,34 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!net.host) return;
     if (m.t === 'claim' && !G.roles.alex) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: from } });
     if (m.t === 'unclaim' && G.roles.alex === from) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: null } });
+    hunt.onMsg(from, m);
   });
   net.on('hostmsg', m => {
     if (!G.running) return;
     if (m.t === 'feed') { hud.feed(m.html); return; }
     if (m.t === 'roles') { applyRoles(m.roles); return; }
     if (m.t === 'begin') { onBegin(m.roles); return; }
+    if (hunt.onHost(m)) return;
     if (m.t !== 'snap' || net.host) return;
     const now = performance.now();
-    for (const [id, x, y, z, yaw, pitch, c, l] of m.p) { if (id === net.myId) continue; const P = G.players.get(id); if (P) { P.interp.push({ x, y, z, yaw, pitch }, now); P.crouch = !!c; P.light = !!l; } }
+    for (const [id, x, y, z, yaw, pitch, c, l] of m.p) { if (id === net.myId) continue; const P = G.players.get(id); if (P) { P.interp.push({ x, y, z, yaw, pitch }, now); setFlags(P, c); P.light = !!l; } }
   });
   net.on('roster', () => { if (!G.running) return; syncRoster(); paintPick(); });
   net.on('join', id => {
     if (!G.running || !net.host) return;
     if (net.started) net.sendTo(id, { t: 'start', seed: G.seed });
     net.sendTo(id, { t: 'roles', roles: G.roles }); if (G.phase === 'play') net.sendTo(id, { t: 'begin', roles: G.roles });
+    hunt.onJoin(id);
     net.broadcast({ t: 'feed', html: `<b>${esc(name(id))}</b> joined` });
   });
   net.on('leave', id => {
     if (!G.running || !net.host) return;
     net.broadcast({ t: 'feed', html: `${esc(G.names[id] || 'A player')} left` });
     if (G.roles.alex === id) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: null } });
+    hunt.onLeave(id);
   });
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  const setFlags = (P, c) => { P.crouch = !!(c & 1); P.frozen = !!(c & 2); P.down = !!(c & 4); }; // what a player's body is doing, in one number
   G.names = {}; const name = id => (G.names[id] = (net.players.get(id) || {}).name || G.names[id] || 'Player');
 
   // ----- start: build the house, then pick roles -----
@@ -274,33 +295,39 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     G.t += dt;
     if (G.phase !== 'play' || !G.me) {
       const a = G.t * 0.05 + 2.4; cam.position.set(26 + Math.sin(a) * 150, 105, Math.cos(a) * 130); cam.lookAt(20, 12, 0); // inside the ring of neighbours' houses
-      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); draw(); return;
+      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); draw(); return;
     }
     const S = SIZE[G.role], toy = G.role === 'toy';
+    // what the hunt lets my body do: play, still (frozen or knocked over), held (in ALEX's hand) or gone (eaten: watching)
+    const mode = hunt.mode(), mine = mode === 'play' || mode === 'still';
     // look
-    G.yaw -= input.look.x; G.pitch = Math.max(-1.45, Math.min(1.45, G.pitch - input.look.y));
-    G.crouch = input.down('crouch') && !G.climbing;
+    if (mode !== 'gone') { G.yaw -= input.look.x; G.pitch = Math.max(-1.45, Math.min(1.45, G.pitch - input.look.y)); }
+    G.crouch = input.down('crouch') && !G.climbing && mine;
     if (!toy && input.pressed('light')) { G.light = !G.light; sfx('click', 0.4); }
     // move my own body, at once (src/move.js: easing, hopping, and climbing for toys)
     const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
     const speed = G.crouch ? S.sneak : input.down('sprint') ? S.run : S.walk;
     if (input.pressed('jump')) G.jumpQ = true;
     const inp = { mx: fx * input.move.y - fz * input.move.x, mz: fz * input.move.y + fx * input.move.x, speed, jump: input.down('jump'), pressed: false, crouch: input.down('crouch') };
-    const alpha = physics.step(dt, step => { inp.pressed = !!G.jumpQ; G.jumpQ = false; G.mv.step(step, inp); });
-    G.mv.after(); G.climbing = !!G.mv.grab;
-    const f = G.mv.at(alpha);
+    if (mode === 'still') { inp.mx = inp.mz = 0; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
+    let f;
+    if (mine) { const alpha = physics.step(dt, step => { inp.pressed = !!G.jumpQ; G.jumpQ = false; G.mv.step(step, inp); }); G.mv.after(); G.climbing = !!G.mv.grab; f = G.mv.at(alpha); }
+    else { f = G.me.feet(); G.climbing = false; G.jumpQ = false; G.mv.vx = G.mv.vz = 0; }
     if (f.y < -60) { spawn(G.role); return; } // fell out of the house
     // landing: ALEX shakes the floor
     if (G.mv.landed < -12 && !toy) { sfx('stomp', 0.7); input.rumble(0.8, 0.5, 200); G.shake = 0.6; }
+    if (toy && G.mv.landed < -6) hunt.noise(G.mv.landed < -11 ? 2 : 1, f); // a landing is heard, a long drop from far away
     if (G.mv.landed < -4) G.dip = Math.min(toy ? 0.14 : 1.4, -G.mv.landed * (toy ? 0.011 : 0.05)); // knees give a little
     G.mv.landed = 0;
     // footsteps
-    const sp = Math.hypot(G.mv.vx, G.mv.vz); if (G.me.grounded && sp > 0.5) { G.bob += dt * sp * (toy ? 2.2 : 0.55); if (G.bob > Math.PI * 2) { G.bob -= Math.PI * 2; sfx(toy ? 'step' : 'stomp', toy ? 0.12 : 0.35, toy ? 1.6 : 0.8); if (!toy) { input.rumble(0.3, 0.2, 80); G.shake = Math.max(G.shake || 0, 0.15); } } }
+    const sp = Math.hypot(G.mv.vx, G.mv.vz); if (G.me.grounded && sp > 0.5) { G.bob += dt * sp * (toy ? 2.2 : 0.55); if (G.bob > Math.PI * 2) { G.bob -= Math.PI * 2; sfx(toy ? 'step' : 'stomp', toy ? 0.12 : 0.35, toy ? 1.6 : 0.8); if (toy && sp > S.walk * 1.15) hunt.noise(1, f); if (!toy) { input.rumble(0.3, 0.2, 80); G.shake = Math.max(G.shake || 0, 0.15); } } }
     // camera: my eyes
     // The eyes glide: crouching eases down, a step or a stair lifts them smoothly instead of with a jolt, a landing dips them,
     // and running opens the view a touch.
     const ease = r => 1 - Math.exp(-dt * r), bobY = G.me.grounded ? Math.sin(G.bob * 2) * (toy ? 0.02 : 0.25) * Math.min(1, sp / S.walk) : 0;
-    G.eyeH += ((G.crouch ? S.crouchEye : S.eye) - G.eyeH) * ease(12);
+    // ALEX crouching and holding still puts his head right down on the floor, to look under beds and sofas
+    G.lowT = !toy && G.crouch && sp < 0.6 ? G.lowT + dt : 0;
+    G.eyeH += ((G.crouch ? (G.lowT > 0.45 ? 1.9 : S.crouchEye) : S.eye) - G.eyeH) * ease(G.lowT > 0.45 ? 6 : 12);
     const dy = f.y - G.footY; G.footY = G.me.grounded && !G.climbing && Math.abs(dy) < S.step * 1.6 ? G.footY + dy * ease(toy ? 22 : 14) : f.y;
     G.dip -= G.dip * ease(8);
     cam.position.set(f.x, G.footY + G.eyeH + bobY - G.dip, f.z);
@@ -312,26 +339,29 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     // HUD: where am I, and the prompt for what I can do
     const r = roomAt(f.x, f.y + 0.5, f.z), label = r ? `${r[0]} · ${r[1]}` : '';
     if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; roomEl.classList.remove('pop'); void roomEl.offsetWidth; roomEl.classList.add('pop'); }
-    hud.prompt(!toy ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb');
+    hunt.update(dt, f, sp);
+    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else hud.prompt(!toy || !mine ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
     const marks = []; if (toy) for (const P of G.players.values()) if (P.id !== net.myId && P.role === 'toy') { const p = net.players.get(P.id); marks.push({ yaw: Math.atan2(-(P.g.position.x - f.x), -(P.g.position.z - f.z)), color: p ? p.color : 0xffffff }); }
     hud.compass(G.yaw, marks);
-    const mine = G.players.get(net.myId); if (mine) { mine.g.position.set(f.x, f.y, f.z); mine.g.rotation.y = G.yaw; }
+    const myP = G.players.get(net.myId); if (myP) { myP.g.position.set(f.x, f.y, f.z); myP.g.rotation.y = G.yaw; }
     // tell the host where I am
-    const me = { t: 'me', x: r3(f.x), y: r3(f.y), z: r3(f.z), yaw: r3(G.yaw), pitch: r3(G.pitch), c: G.crouch ? 1 : 0, l: G.light ? 1 : 0 };
+    const me = { t: 'me', x: r3(f.x), y: r3(f.y), z: r3(f.z), yaw: r3(G.yaw), pitch: r3(G.pitch), c: (G.crouch ? 1 : 0) | hunt.flags(), l: G.light ? 1 : 0 };
     if ((G.sendT += dt) > 1 / CONFIG.tickRate) { G.sendT = 0; if (!net.host) net.send(me, true); }
     if (net.host && net.online && (G.snapT += dt) > 1 / CONFIG.tickRate) {
       G.snapT = 0; const p = [[net.myId, me.x, me.y, me.z, me.yaw, me.pitch, me.c, me.l]];
       for (const P of G.players.values()) if (P.last && P.id !== net.myId) p.push([P.id, P.last.x, P.last.y, P.last.z, P.last.yaw, P.last.pitch, P.last.c, P.last.l]);
       net.broadcast({ t: 'snap', p }, { fast: true, self: false });
     }
-    if (net.host) for (const P of G.players.values()) if (P.last && P.id !== net.myId) { P.crouch = !!P.last.c; P.light = !!P.last.l; }
+    if (net.host) for (const P of G.players.values()) if (P.last && P.id !== net.myId) { setFlags(P, P.last.c); P.light = !!P.last.l; }
     drawOthers(dt);
     // ALEX's flashlight: from his eyes where he looks (mine if I'm ALEX, else from his body)
     const alexP = G.roles.alex && G.players.get(G.roles.alex);
     let torch = false;
     if (G.role === 'alex') { torch = G.light; G.torch.position.copy(cam.position).add(V1.set(1.2, -1.5, 0).applyEuler(cam.rotation)); G.torchTarget.position.copy(cam.position).add(V1.set(0, 0, -20).applyEuler(cam.rotation)); }
     else if (alexP && alexP.s) { const s = alexP.s; E1.set(s.pitch, s.yaw, 0, 'YXZ'); V2.set(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); torch = alexP.light; G.torch.position.copy(V2).add(V1.set(1.2, -1.5, -1).applyEuler(E1)); G.torchTarget.position.copy(V2).add(V1.set(0, 0, -20).applyEuler(E1)); }
-    lampTick(dt); lightsTo(torch, toy, dt); draw();
+    if (mode === 'gone') hunt.spectate(dt);
+    hunt.after(dt);
+    lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); draw();
   };
   // the flashlight and a toy's glow fade on and off (they are never taken out of the scene: see the lamps above)
   const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), E1 = new THREE.Euler();
@@ -352,15 +382,16 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       if (!P.anim) continue;
       const v = P.g.position.distanceTo(P.prev) / Math.max(dt, 1e-3), vy = (P.g.position.y - P.prev.y) / Math.max(dt, 1e-3); P.prev.copy(P.g.position);
       P.spd += (v - P.spd) * Math.min(1, dt * 10);
-      if (P.role === 'alex') { const moving = P.spd > 1.5; P.anim.play(P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = moving ? Math.min(1.5, P.spd / 17) : 1; }
-      else { P.anim.play(Math.abs(vy) > 2.5 ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.5 ? 'walk' : 'idle'); P.anim.mixer.timeScale = 1; }
+      if (P.role === 'alex' && P.act && (P.act.t -= dt) > 0) { P.anim.play(P.act.a, 0.12); P.anim.mixer.timeScale = 1; } // a grab, a stomp, a yell, a bite
+      else if (P.role === 'alex') { const moving = P.spd > 1.5; P.anim.play(P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = moving ? Math.min(1.5, P.spd / 17) : 1; }
+      else { const st = hunt.of(P.id).s; P.anim.play(st === 'held' ? 'fall' : P.down ? 'die' : P.frozen ? 'static' : Math.abs(vy) > 2.5 ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.5 ? 'walk' : 'idle', P.frozen ? 0.08 : 0.2, P.down); P.anim.mixer.timeScale = 1; }
       P.anim.update(dt);
     }
   }
 
   G.hints = () => G.role === 'alex'
-    ? `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('crouch')} crouch · ${input.glyph('light')} flashlight · ${input.glyph('sprint')} run`
-    : `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('jump')} jump, hold to climb · ${input.glyph('crouch')} sneak · ${input.glyph('sprint')} run`;
+    ? `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('grab')} grab · ${input.glyph('stomp')} stomp · ${input.glyph('yell')} yell · ${input.glyph('crouch')} crouch (hold still to look under things) · ${input.glyph('light')} flashlight · ${input.glyph('sprint')} run`
+    : `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('jump')} jump, hold to climb · ${input.glyph('freeze')} freeze · ${input.glyph('crouch')} sneak · ${input.glyph('sprint')} run (loud)`;
   G.stop = () => { G.running = false; hidePick(); if (loadEl) paintLoad(); document.body.classList.remove('nk-ingame'); input.wantLock = false; input.showTouch(false); input.unlockPointer(); };
   G.onSettings = S => { G.fov = S.fov; cam.fov = S.fov; cam.updateProjectionMatrix(); G.shakeOn = S.shake; };
   G.resize = (w, h) => { cam.aspect = w / h; cam.updateProjectionMatrix(); };
