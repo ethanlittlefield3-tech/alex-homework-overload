@@ -139,10 +139,17 @@ try {
   await alex.screenshot({ path: 'tests/out/hunt-results.png' });
   await alex.waitForTimeout(1200 * SLOW); await alex.click('#nk-results [data-v="again"]', { force: true });
   const back = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'pick' && !!document.getElementById('ax-pick') && !document.getElementById('nk-results') && Object.keys(KIT.game.hunt.st).length === 0, null, 15000)));
+  // ALEX's difficulty: the host picks Hard on the role screen and everyone gets it; ALEX moves faster and hears further
+  await alex.click('#ax-level [data-level="hard"]', { force: true });
+  const hardAll = await Promise.all(all.map(p => waitFor(p, () => KIT.game.level === 'hard' && KIT.game.hear > 1.3 && !!document.querySelector('#ax-level [data-level="hard"].on'), null, 15000)));
+  const toyCant = await kit(a, () => document.querySelector('#ax-level [data-level="easy"]').disabled);
   await kit(alex, () => { KIT.game.hunt.rules.head = 8; }); // this round starts the way a real one does: ALEX stuck at his desk for a while
   await alex.click('#ax-begin', { force: true });
   const again = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && KIT.game.hunt.mine().s === 'free', null, 20000)));
   ok('Play again takes everyone back to the pick, and the next round starts with every toy free', back.every(Boolean) && again.every(Boolean), back.map(Number).join('') + ' ' + again.map(Number).join(''));
+  await alex.keyboard.down('KeyW'); const hardWalk = await waitFor(alex, () => Math.abs(KIT.game.speedNow - KIT.game.sizes.alex.walk * 1.15) < 0.01, null, 20000); await alex.keyboard.up('KeyW');
+  ok('The host sets ALEX to Hard on the role screen: every screen shows it, and ALEX walks faster and hears further', hardAll.every(Boolean) && toyCant && hardWalk, `${hardAll.map(Number).join('')} toys can't change it ${toyCant}, walk ${hardWalk}`);
+  await kit(alex, () => KIT.game.setLevel('normal')); await Promise.all(all.map(p => waitFor(p, () => KIT.game.level === 'normal', null, 15000)));
 
   // ---- round two starts with ALEX's rant ----
   const ranting = await waitFor(alex, () => KIT.game.hunt.stalled(), null, 10000), told = await waitFor(b, () => KIT.game.hunt.headEnd > performance.now(), null, 10000);

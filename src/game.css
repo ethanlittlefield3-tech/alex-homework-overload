@@ -43,3 +43,20 @@ body:not([data-device="touch"]) #nk-hudkit .nk-bars { bottom: calc(max(12px, env
 #ax-carry { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 5; background: rgba(14, 21, 18, .6); border-radius: 10px; padding: 6px 12px; font-size: 14px; color: #ffd23f; pointer-events: none; opacity: 0; transition: opacity .3s; max-width: 60vw; }
 #ax-carry.on { opacity: 1; }
 body[data-device="touch"] #ax-carry { bottom: auto; top: calc(max(12px, env(safe-area-inset-top)) + 84px); }
+#ax-pick #ax-level { align-items: center; gap: 6px; margin-bottom: 8px; }
+#ax-pick #ax-level .nk-lbl { margin: 0 6px 0 0; }
+#ax-pick #ax-level button { min-width: 0; padding: 6px 14px; opacity: .6; }
+#ax-pick #ax-level button.on { opacity: 1; box-shadow: inset 0 0 0 2px #ffd23f; color: #ffd23f; }
+#ax-pick #ax-level button:disabled.on { opacity: 1; }
+/* ---------- parts and build ---------- */
+#ax-round { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); z-index: 5; background: rgba(14, 21, 18, .6); border-radius: 10px; padding: 6px 12px; font-size: 13px; color: #b9c7bd; pointer-events: none; opacity: 0; transition: opacity .3s; max-width: 40vw; }
+#ax-round.on { opacity: 1; }
+#ax-round b { color: #ffd23f; } #ax-round i { font-style: normal; opacity: .5; padding: 0 2px; }
+#ax-round.late b:first-child { color: #ff6a4c; }
+#ax-pnote { position: fixed; left: 50%; bottom: 30%; transform: translateX(-50%); z-index: 6; background: rgba(14, 21, 18, .6); border-radius: 10px; padding: 6px 14px; font-size: 14px; color: #ffd23f; pointer-events: none; opacity: 0; transition: opacity .3s; max-width: 86vw; text-align: center; }
+#ax-pnote.on { opacity: 1; }
+body[data-device="touch"] #ax-round { top: calc(max(12px, env(safe-area-inset-top)) + 40px); }
+/* lift-off: the camera watches the chopper go, so the HUD steps aside */
+body.ax-cine #nk-hudkit, body.ax-cine #nk-hud, body.ax-cine #ax-round, body.ax-cine #ax-room, body.ax-cine #ax-pnote, body.ax-cine #ax-carry { opacity: 0 !important; transition: opacity .5s; }
+body.ax-cine::before, body.ax-cine::after { content: ''; position: fixed; left: 0; right: 0; height: 9vh; background: #000; z-index: 6; pointer-events: none; }
+body.ax-cine::before { top: 0; } body.ax-cine::after { bottom: 0; }

@@ -52,9 +52,11 @@ export function roomAt(x, y, z) {
 export const SPOTS = {
   chest: { x: -55, z: -41, y: Y.UF + 0.6 },   // the toy chest in ALEX's room
   desk: { x: -40, z: -44.05, y: Y.UF },          // ALEX's homework desk
-  pad: { x: -56, z: 34, y: Y.BF },            // the hideout's build pad
+  pad: { x: -56, z: 29.6, y: Y.BF },          // the hideout's build pad: the trailer stands here, facing the loose panel
   landing: { x: 40, z: 118, y: 0 },           // the landing spot in the yard
 };
+
+export const PANEL = { z0: 24.4, z1: 33.4, h: 10 }; // the hideout's loose wall panel (east wall, x -43.25)
 
 export function buildHouse({ scene, physics, tick, onProgress }) {
   const H = { nets: [], soft: [], lights: [], props: [], ready: null };
@@ -188,7 +190,11 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   wallX(Z0, Z0 + 2, X0, X1, Y.BF, Y.GS[0], M.brick); wallX(Z1 - 2, Z1, X0, X1, Y.BF, Y.GS[0], M.brick);
   wallZ(X0, X0 + 2, Z0 + 2, Z1 - 2, Y.BF, Y.GS[0], M.brick); wallZ(X1 - 2, X1, Z0 + 2, Z1 - 2, Y.BF, Y.GS[0], M.brick);
   // the hideout: walled off in the corner, with holes only toys fit through
-  wallZ2(-43.25, 24, 48, Y.BF, Y.GS[0], M.pHub, M.brick, [door(34, 36.4, Y.BF, 2.4)]);
+  wallZ2(-43.25, 24, 48, Y.BF, Y.GS[0], M.pHub, M.brick, [door(34, 36.4, Y.BF, 2.4), door(PANEL.z0, PANEL.z1, Y.BF, PANEL.h)]);
+  // a loose panel in that wall, in front of the chopper: it crashes over into the basement when the toys set off (src/haul.js)
+  { const g = new THREE.Group(), m = new THREE.Mesh(boxGeo(1.5, PANEL.h, PANEL.z1 - PANEL.z0), M.brick); m.position.set(-0.75, PANEL.h / 2, 0); m.castShadow = true; m.receiveShadow = true; g.add(m);
+    g.position.set(-42.5, Y.BF, (PANEL.z0 + PANEL.z1) / 2); scene.add(g);
+    H.panel = { g, body: physics.staticBox({ size: [1.5, PANEL.h, PANEL.z1 - PANEL.z0], pos: [-43.25, Y.BF + PANEL.h / 2, (PANEL.z0 + PANEL.z1) / 2] }) }; }
   wallX2(23.25, -68, -42.5, Y.BF, Y.GS[0], M.pHub, M.brick, [door(-60, -57.6, Y.BF, 2.4)]);
   box(-60.4, -57.2, Y.BF + 2.4, Y.BF + 2.8, 22.4, 24.2, M.wood, { collide: false }); box(-43.6, -42.4, Y.BF + 2.4, Y.BF + 2.8, 33.6, 36.8, M.wood, { collide: false });
   // the dumbwaiter shaft: from the hideout floor to the upstairs ceiling, climbable inside, with a toy-size door on each floor
@@ -204,8 +210,8 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   for (let i = 0; i < 15; i++) { const top = -(i + 1) * (26 / 16); box(-12, -4.6, Y.BF, top, 22 - (i + 1) * 2.6, 22 - i * 2.6, M.wood); }
   box(-4.6, -4, 0, 9, -18, 22, M.rail); box(-12, -4, 0, 9, -18.6, -18, M.rail);
   // the build pad in the hideout, and a blueprint of the chopper the toys will build
-  box(SPOTS.pad.x - 7, SPOTS.pad.x + 7, Y.BF, Y.BF + 0.15, SPOTS.pad.z - 7, SPOTS.pad.z + 7, flat(0x3a4a5a), { collide: false });
-  H.blueprint = chopperGhost(M.blueprint); H.blueprint.position.set(SPOTS.pad.x, Y.BF + 0.2, SPOTS.pad.z); scene.add(H.blueprint);
+  box(SPOTS.pad.x - 7, SPOTS.pad.x + 7, Y.BF, Y.BF + 0.15, SPOTS.pad.z - 5.4, SPOTS.pad.z + 7, flat(0x3a4a5a), { collide: false });
+  H.blueprint = chopperGhost(M.blueprint); H.blueprint.position.set(SPOTS.pad.x, Y.BF + 1.1, SPOTS.pad.z); H.blueprint.rotation.y = Math.PI / 2 + Math.PI; H.blueprint.scale.setScalar(0.5); scene.add(H.blueprint);
 
   // ---------- ground floor ----------
   const G0 = Y.GF, G1 = Y.US[0], U0lit = Y.UF;

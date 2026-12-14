@@ -107,12 +107,19 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   function check() {
     const toys = [...net.players.keys()].filter(id => id !== alexId());
     if (H.over || !alexId() || !toys.length || !toys.every(id => of(id).s === 'jar' || of(id).s === 'eaten')) return;
-    H.over = true;
+    H.finish('caught');
+  }
+  // the round is over, for one of three reasons: every toy caught, the sun came up, or the chopper lifted off (the host only)
+  const ENDS = { caught: ['ALEX caught everyone', 'Round over'], sunrise: ['The sun came up', 'ALEX\'s mom called him down for breakfast. The toys are stuck.'], flown: ['The toys escaped!', 'The chopper lifted off the lawn with ALEX swiping just short.'] };
+  H.finish = why => {
+    if (!net.host || H.over) return; H.over = true;
+    const toys = [...net.players.keys()].filter(id => id !== alexId()), extra = id => (H.rowStats ? H.rowStats(id) : {});
     const rows = [...net.players.values()].map(p => p.id === alexId()
       ? { id: p.id, name: p.name, color: p.color, score: toys.reduce((n, id) => n + of(id).k, 0), stats: { Role: 'ALEX' } }
-      : { id: p.id, name: p.name, color: p.color, score: (H.resc[p.id] || 0), stats: { Role: 'Toy', Caught: of(p.id).k, Ended: of(p.id).s === 'eaten' ? 'eaten' : 'in the jar' } });
-    setTimeout(() => net.broadcast({ t: 'over', rows }), 3200);
-  }
+      : { id: p.id, name: p.name, color: p.color, score: (H.resc[p.id] || 0) + (extra(p.id).Parts || 0) + (why === 'flown' && of(p.id).s === 'free' ? 3 : 0), stats: { Role: 'Toy', ...extra(p.id), Caught: of(p.id).k, Ended: of(p.id).s === 'eaten' ? 'eaten' : of(p.id).s === 'jar' ? 'in the jar' : why === 'flown' ? 'flew off' : 'free' } });
+    setTimeout(() => net.broadcast({ t: 'over', rows, why }), why === 'caught' ? 3200 : 1500);
+  };
+  H.ping = (x, y, z, l) => { const A = alexId(); if (net.host && A) net.sendTo(A, { t: 'fx', k: 'noise', x, y, z, l }); };
   // ALEX's sprint: holding run spends the bar for a burst of speed; once it runs dry it has to fill all the way before the next one
   H.dashBar = 1; H.dashLock = false;
   H.dash = (dt, want) => {
@@ -225,7 +232,8 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   }
   function over(m) {
     if (G.phase !== 'play') return; H.over = true; input.unlockPointer(); input.wantLock = false;
-    showResults({ title: 'ALEX caught everyone', subtitle: 'Round over', rows: m.rows, input, canReplay: net.host, mvpLabel: 'Top of the table', you: net.myId })
+    const end = ENDS[m.why] || ENDS.caught;
+    showResults({ title: end[0], subtitle: end[1], rows: m.rows, input, canReplay: net.host, mvpLabel: 'Top of the table', you: net.myId })
       .then(v => { if (v === 'again' && net.host) net.broadcast({ t: 'reset' }); else if (v === 'leave') { net.leave(); location.href = location.pathname; } });
   }
   H.reset = () => {

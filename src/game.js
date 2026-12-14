@@ -12,8 +12,12 @@ import { createMover } from './move.js';
 import { GROUPS } from './furniture.js';
 import { createHunt } from './hunt.js';
 import { createTricks } from './tricks.js';
+import { createParts } from './parts.js';
+import { createHaul } from './haul.js';
 
 // the two sizes. 1 unit = 10 cm
+// ALEX's difficulty, picked by the host on the role screen: how fast he moves (walk, run, sprint) and how far he hears
+export const LEVELS = { easy: { name: 'Easy', speed: 0.85, hear: 0.7 }, normal: { name: 'Normal', speed: 1, hear: 1 }, hard: { name: 'Hard', speed: 1.15, hear: 1.4 } };
 export const SIZE = {
   toy: { h: 0.9, r: 0.22, eye: 0.74, crouchEye: 0.42, step: 0.32, walk: 4.6, run: 7.6, sneak: 2.4, jump: 9.8, near: 0.03, accel: 18, air: 6 },
   alex: { h: 19, r: 2.4, eye: 17.6, crouchEye: 8.5, step: 2.1, walk: 11, run: 16, sneak: 5, jump: 0, near: 0.3, accel: 10, air: 3 },
@@ -79,7 +83,12 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   const hunt = createHunt({ G, scene, cam, physics, net, input, hud, renderer, SIZE, TOYS, TEST, toPick });
   G.hunt = hunt;
   // ----- distractions and stalls: cups, alarms, the phone, the fuse box, pepper, mousetraps (src/tricks.js) -----
-  const tricks = createTricks({ G, scene, cam, physics, net, input, hud, hunt }); G.tricks = tricks; hunt.alsoReset = tricks.reset; G.lampK = 1;
+  const tricks = createTricks({ G, scene, cam, physics, net, input, hud, hunt }); G.tricks = tricks; G.lampK = 1;
+  // ----- the chopper's parts, the side tasks, the build in the hideout and the round clock (src/parts.js) -----
+  const parts = createParts({ G, scene, cam, physics, net, input, hud, hunt }); G.parts = parts; hunt.rowStats = parts.rowStats;
+  // ----- the drop and the haul: hitch up, the wall crashes down, pull the trailer out to the lawn, lift-off (src/haul.js) -----
+  const haul = createHaul({ G, scene, cam, physics, net, input, hud, hunt, parts }); G.haul = haul;
+  hunt.alsoReset = () => { tricks.reset(); parts.reset(); haul.reset(); };
 
   // ----- the house (built once, the same for everyone) -----
   G.build = () => {
@@ -87,7 +96,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     const tick = slicer(8), prog = p => { G.progress = Math.max(G.progress, p); paintLoad(); };
     G.loaded = false; G.progress = 0; G.loadLog = []; const log = n => G.loadLog.push([n, Math.round(performance.now())]); log('start');
     G.house = buildHouse({ scene, physics, tick, onProgress: p => prog(p * 0.8) });
-    hunt.build(); tricks.build(); G.onQuality(quality.level, quality.L(), true); log('shell');
+    hunt.build(); tricks.build(); parts.build(); haul.build(); G.onQuality(quality.level, quality.L(), true); log('shell');
     if (TEST) { G.loaded = true; G.house.ready = Promise.resolve(); return; }
     // Everything the round will show is fetched, built and handed to the graphics card BEFORE the first frame is drawn:
     // the sky (it lights every surface), the furniture, the textures and both kinds of player. Nothing is left to hitch later.
@@ -198,11 +207,13 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (pick) return; pick = document.createElement('div'); pick.className = 'nk-overlay'; pick.id = 'ax-pick';
     pick.innerHTML = `<div class="nk-panel"><p class="nk-lbl">Who's the giant?</p><h1>ALEX: HOMEWORK OVERLOAD</h1>
       <p class="nk-hint">One friend plays ALEX. Everyone else is one of his toys.</p><ul id="ax-list"></ul>
+      <div class="nk-row" id="ax-level"><span class="nk-lbl">ALEX</span>${Object.entries(LEVELS).map(([k, v]) => `<button data-level="${k}">${v.name}</button>`).join('')}</div>
       <div class="nk-row"><button id="ax-alex">Be ALEX</button><button id="ax-begin" class="nk-main" data-default>Begin</button></div><p class="nk-hint" id="ax-wait"></p>
       <p class="ax-credits">Models by Kenney, Zsky (CC BY 4.0) and Mixamo. Skies and textures by Poly Haven.</p></div>`;
     document.body.appendChild(pick);
     pick.querySelector('#ax-alex').onclick = () => net.send({ t: G.roles.alex === net.myId ? 'unclaim' : 'claim' });
     pick.querySelector('#ax-begin').onclick = () => net.host && G.loaded && G.begin();
+    pick.querySelectorAll('[data-level]').forEach(b => { b.onclick = () => net.host && G.setLevel(b.dataset.level); });
     input.menu(pick); paintPick();
   }
   function paintPick() {
@@ -210,6 +221,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     pick.querySelector('#ax-list').innerHTML = [...net.players.values()].map(p => `<li><i style="background:${hex(p.color)}"></i>${esc(p.name)}<b>${G.roles.alex === p.id ? 'ALEX' : 'Toy'}</b></li>`).join('');
     const mine = G.roles.alex === net.myId, taken = G.roles.alex && !mine, b = pick.querySelector('#ax-alex');
     b.textContent = mine ? 'Be a toy instead' : taken ? 'ALEX is taken' : 'Be ALEX'; b.disabled = !!taken;
+    pick.querySelectorAll('[data-level]').forEach(b => { b.classList.toggle('on', b.dataset.level === G.level); b.disabled = !net.host; b.title = net.host ? 'How fast ALEX moves and how far he hears' : 'The host picks'; });
     const begin = pick.querySelector('#ax-begin'); begin.classList.toggle('hide', !net.host); begin.disabled = !G.loaded;
     pick.querySelector('#ax-wait').textContent = !G.loaded ? 'Building the house…' : net.host ? (G.roles.alex ? '' : 'Nobody is ALEX yet: you can still begin and explore the house.') : 'Waiting for the host to begin.';
   }
@@ -230,9 +242,12 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     renderer.render(scene, c); const url = renderer.domElement.toDataURL('image/png');
     scene.remove(amb); scene.background = bg; renderer.shadowMap.enabled = sh; renderer.setPixelRatio(pr); renderer.setSize(size.x, size.y, false); return url;
   }; // for the tests and tests/probe.mjs
-  G.begin = () => { if (!net.host) return; G.phase = 'play'; net.broadcast({ t: 'begin', roles: G.roles }); };
-  function onBegin(roles) {
-    G.roles = roles; hidePick(); if (G.phase === 'play' && G.me) return; G.phase = 'play';
+  G.level = 'normal'; G.hear = 1;
+  const useLevel = v => { if (!LEVELS[v]) return; G.level = v; G.hear = LEVELS[v].hear; paintPick(); };
+  G.setLevel = v => { if (net.host && LEVELS[v]) net.broadcast({ t: 'level', v }); };
+  G.begin = () => { if (!net.host) return; G.phase = 'play'; net.broadcast({ t: 'begin', roles: G.roles, level: G.level }); };
+  function onBegin(roles, level) {
+    if (level) useLevel(level); G.roles = roles; hidePick(); if (G.phase === 'play' && G.me) return; G.phase = 'play';
     applyRoles(roles); spawn(roles.alex === net.myId ? 'alex' : 'toy'); hunt.onBegin();
     input.wantLock = true; input.showTouch(true); hud.show(true); // the pointer locks on the next click (browsers only allow it on a gesture)
   }
@@ -244,14 +259,15 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!net.host) return;
     if (m.t === 'claim' && !G.roles.alex) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: from } });
     if (m.t === 'unclaim' && G.roles.alex === from) net.broadcast({ t: 'roles', roles: { ...G.roles, alex: null } });
-    hunt.onMsg(from, m); tricks.onMsg(from, m);
+    hunt.onMsg(from, m); tricks.onMsg(from, m); parts.onMsg(from, m); haul.onMsg(from, m);
   });
   net.on('hostmsg', m => {
     if (!G.running) return;
     if (m.t === 'feed') { hud.feed(m.html); return; }
     if (m.t === 'roles') { applyRoles(m.roles); return; }
-    if (m.t === 'begin') { onBegin(m.roles); return; }
-    if (hunt.onHost(m) || tricks.onHost(m)) return;
+    if (m.t === 'begin') { onBegin(m.roles, m.level); return; }
+    if (m.t === 'level') { useLevel(m.v); return; }
+    if (hunt.onHost(m) || tricks.onHost(m) || parts.onHost(m) || haul.onHost(m)) return;
     if (m.t !== 'snap' || net.host) return;
     const now = performance.now();
     for (const [id, x, y, z, yaw, pitch, c, l] of m.p) { if (id === net.myId) continue; const P = G.players.get(id); if (P) { P.interp.push({ x, y, z, yaw, pitch }, now); setFlags(P, c); P.light = !!l; } }
@@ -260,8 +276,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   net.on('join', id => {
     if (!G.running || !net.host) return;
     if (net.started) net.sendTo(id, { t: 'start', seed: G.seed });
-    net.sendTo(id, { t: 'roles', roles: G.roles }); if (G.phase === 'play') net.sendTo(id, { t: 'begin', roles: G.roles });
-    hunt.onJoin(id); tricks.onJoin(id);
+    net.sendTo(id, { t: 'roles', roles: G.roles }); net.sendTo(id, { t: 'level', v: G.level }); if (G.phase === 'play') net.sendTo(id, { t: 'begin', roles: G.roles, level: G.level });
+    hunt.onJoin(id); tricks.onJoin(id); parts.onJoin(id); haul.onJoin(id);
     net.broadcast({ t: 'feed', html: `<b>${esc(name(id))}</b> joined` });
   });
   net.on('leave', id => {
@@ -271,7 +287,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     hunt.onLeave(id);
   });
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-  const setFlags = (P, c) => { P.crouch = !!(c & 1); P.frozen = !!(c & 2); P.down = !!(c & 4); }; // what a player's body is doing, in one number
+  const setFlags = (P, c) => { P.crouch = !!(c & 1); P.frozen = !!(c & 2); P.down = !!(c & 4); P.dash = !!(c & 8); }; // what a player's body is doing, in one number
   G.names = {}; const name = id => (G.names[id] = (net.players.get(id) || {}).name || G.names[id] || 'Player');
 
   // ----- start: build the house, then pick roles -----
@@ -300,7 +316,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     G.t += dt;
     if (G.phase !== 'play' || !G.me) {
       const a = G.t * 0.05 + 2.4; cam.position.set(26 + Math.sin(a) * 150, 105, Math.cos(a) * 130); cam.lookAt(20, 12, 0); // inside the ring of neighbours' houses
-      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); draw(); return;
+      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); haul.after(dt); draw(); return;
     }
     const S = SIZE[G.role], toy = G.role === 'toy';
     // what the hunt lets my body do: play, still (frozen or knocked over), held (in ALEX's hand) or gone (eaten: watching)
@@ -311,11 +327,14 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!toy && input.pressed('light')) { G.light = !G.light; sfx('click', 0.4); }
     // move my own body, at once (src/move.js: easing, hopping, and climbing for toys)
     const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
-    const dash = !toy && hunt.dash(dt, mine && mode !== 'still' && input.down('sprint') && !G.crouch && Math.hypot(input.move.x, input.move.y) > 0.2);
-    const speed = G.crouch ? S.sneak : dash ? SIZE.toy.run * hunt.rules.sprintX : input.down('sprint') ? S.run : S.walk; G.speedNow = speed;
+    const heavy = toy && parts.heavy(), dash = !toy && hunt.dash(dt, mine && mode !== 'still' && input.down('sprint') && !G.crouch && Math.hypot(input.move.x, input.move.y) > 0.2);
+    const speed = (G.crouch ? S.sneak : dash ? SIZE.toy.run * hunt.rules.sprintX : input.down('sprint') && !heavy ? S.run : S.walk) * (toy ? parts.speedK() : LEVELS[G.level].speed); G.speedNow = speed; G.dashing = dash;
     if (input.pressed('jump')) G.jumpQ = true;
     const inp = { mx: fx * input.move.y - fz * input.move.x, mz: fz * input.move.y + fx * input.move.x, speed, jump: input.down('jump'), pressed: false, crouch: input.down('crouch') };
-    if (mode === 'still') { inp.mx = inp.mz = 0; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
+    if (mode === 'still' || haul.cine()) { inp.mx = inp.mz = 0; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
+    // hitched to the trailer: my stick pulls the team, and my body keeps to its place in the harness
+    const tow = toy && mine && mode === 'play' ? haul.harness(dt, G.me.feet(), inp.mx, inp.mz) : null;
+    if (tow) { inp.mx = tow.mx; inp.mz = tow.mz; inp.speed = tow.speed; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
     let f;
     if (mine) { const alpha = physics.step(dt, step => { inp.pressed = !!G.jumpQ; G.jumpQ = false; G.mv.step(step, inp); }); G.mv.after(); G.climbing = !!G.mv.grab; f = G.mv.at(alpha); }
     else { f = G.me.feet(); G.climbing = false; G.jumpQ = false; G.mv.vx = G.mv.vz = 0; }
@@ -345,13 +364,13 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     // HUD: where am I, and the prompt for what I can do
     const r = roomAt(f.x, f.y + 0.5, f.z), label = r ? `${r[0]} · ${r[1]}` : '';
     if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; roomEl.classList.remove('pop'); void roomEl.offsetWidth; roomEl.classList.add('pop'); }
-    hunt.update(dt, f, sp); tricks.update(dt, f);
-    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else if (tricks.prompt) hud.prompt(tricks.prompt, tricks.text); else hud.prompt(!toy || !mine || hunt.mine().s === 'jar' ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
+    hunt.update(dt, f, sp); tricks.update(dt, f); parts.update(dt, f); haul.update(dt, f);
+    if (mode !== 'gone') { if (hunt.prompt) hud.prompt(hunt.prompt, hunt.text + (hunt.twistBar > 0 ? ` ${Math.round(hunt.twistBar * 100)}%` : '')); else if (haul.prompt) hud.prompt(haul.prompt, haul.text); else if (tricks.prompt) hud.prompt(tricks.prompt, tricks.text); else if (parts.prompt) hud.prompt(parts.prompt, parts.text); else hud.prompt(!toy || !mine || hunt.mine().s === 'jar' ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb'); }
     const marks = []; if (toy) for (const P of G.players.values()) if (P.id !== net.myId && P.role === 'toy') { const p = net.players.get(P.id); marks.push({ yaw: Math.atan2(-(P.g.position.x - f.x), -(P.g.position.z - f.z)), color: p ? p.color : 0xffffff }); }
     hud.compass(G.yaw, marks);
     const myP = G.players.get(net.myId); if (myP) { myP.g.position.set(f.x, f.y, f.z); myP.g.rotation.y = G.yaw; }
     // tell the host where I am
-    const me = { t: 'me', x: r3(f.x), y: r3(f.y), z: r3(f.z), yaw: r3(G.yaw), pitch: r3(G.pitch), c: (G.crouch ? 1 : 0) | hunt.flags(), l: G.light ? 1 : 0 };
+    const me = { t: 'me', x: r3(f.x), y: r3(f.y), z: r3(f.z), yaw: r3(G.yaw), pitch: r3(G.pitch), c: (G.crouch ? 1 : 0) | hunt.flags() | (G.dashing ? 8 : 0), l: G.light ? 1 : 0 };
     if ((G.sendT += dt) > 1 / CONFIG.tickRate) { G.sendT = 0; if (!net.host) net.send(me, true); }
     if (net.host && net.online && (G.snapT += dt) > 1 / CONFIG.tickRate) {
       G.snapT = 0; const p = [[net.myId, me.x, me.y, me.z, me.yaw, me.pitch, me.c, me.l]];
@@ -366,7 +385,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (G.role === 'alex') { torch = G.light; G.torch.position.copy(cam.position).add(V1.set(1.2, -1.5, 0).applyEuler(cam.rotation)); G.torchTarget.position.copy(cam.position).add(V1.set(0, 0, -20).applyEuler(cam.rotation)); }
     else if (alexP && alexP.s) { const s = alexP.s; E1.set(s.pitch, s.yaw, 0, 'YXZ'); V2.set(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); torch = alexP.light; G.torch.position.copy(V2).add(V1.set(1.2, -1.5, -1).applyEuler(E1)); G.torchTarget.position.copy(V2).add(V1.set(0, 0, -20).applyEuler(E1)); }
     if (mode === 'gone') hunt.spectate(dt);
-    hunt.after(dt); tricks.after(dt);
+    hunt.after(dt); tricks.after(dt); parts.after(dt); haul.after(dt);
     lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); draw();
   };
   // the flashlight and a toy's glow fade on and off (they are never taken out of the scene: see the lamps above)
@@ -389,7 +408,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       const v = P.g.position.distanceTo(P.prev) / Math.max(dt, 1e-3), vy = (P.g.position.y - P.prev.y) / Math.max(dt, 1e-3); P.prev.copy(P.g.position);
       P.spd += (v - P.spd) * Math.min(1, dt * 10);
       if (P.role === 'alex' && P.act && (P.act.t -= dt) > 0) { P.anim.play(P.act.a, 0.12); P.anim.mixer.timeScale = P.act.s || 1; } // a grab, a stomp, a yell, a bite
-      else if (P.role === 'alex') { const moving = P.spd > 1.5, dash = !P.crouch && P.spd > SIZE.alex.run + 1.5; P.anim.play(dash ? 'Run' : P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = dash ? Math.max(0.6, P.spd / 30) : moving ? Math.min(1.5, P.spd / 17) : 1; }
+      else if (P.role === 'alex') { const moving = P.spd > 1.5, dash = P.dash && P.spd > 4; P.anim.play(dash ? 'Run' : P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = dash ? Math.max(0.6, P.spd / 30) : moving ? Math.min(1.5, P.spd / 17) : 1; }
       else { const st = hunt.of(P.id).s; P.anim.play(st === 'held' ? 'fall' : P.down ? 'die' : P.frozen ? 'static' : Math.abs(vy) > 2.5 ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.5 ? 'walk' : 'idle', P.frozen ? 0.08 : 0.2, P.down); P.anim.mixer.timeScale = 1; }
       P.anim.update(dt);
     }

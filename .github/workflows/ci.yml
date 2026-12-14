@@ -32,6 +32,12 @@ jobs:
       - name: Hunt (grab, jar, rescue, eaten, freeze, noise)
         run: node tests/hunt.mjs || node tests/hunt.mjs
         env: { TEST_SLOW: 3 }
+      - name: Parts and build (spots, carrying, side tasks, building, sunrise)
+        run: node tests/parts.mjs || node tests/parts.mjs
+        env: { TEST_SLOW: 3 }
+      - name: The drop and the haul (hitching, the wall crash, team tow, stairs, solar bar, lift-off)
+        run: node tests/haul.mjs || node tests/haul.mjs
+        env: { TEST_SLOW: 3 }
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: test-screenshots, path: tests/out, if-no-files-found: ignore, retention-days: 7 }

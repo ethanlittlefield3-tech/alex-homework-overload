@@ -216,7 +216,7 @@ export function layout({ Y, SPOTS }) {
   put('s:barrel-open', 50.5, -37.5); put('s:box', 47, -30, 1); put('s:box-large-open', 38, -30); put('cardboardBoxClosed', 44.5, -37); put('s:resource-planks', 10, -30, 1);
   put('benchCushionLow', -52, -8, 0); put('pillowLong', -46, 2, 1, { s: 1.3 });
   // inside the hideout: junk the toys made home
-  put('cardboardBoxOpen', -64, 28); put('books', -48, 44, 1); put('pillowBlue', -48, 28);
+  put('cardboardBoxOpen', -64, 28); put('books', -48, 44, 1); put('pillowBlue', -52, 46); // (the trailer's way out to the loose panel stays clear)
 
   // ===================== ATTIC (toys only) =====================
   room(-20, 20, -6, 32, A);
