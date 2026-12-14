@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { TEST } from './kit/config.js';
 import { libMaterial, lib } from './kit/assets.js';
 import { mergeStatic } from './kit/quality.js';
+import { furnish } from './furniture.js';
 
 // heights
 export const Y = {
@@ -28,8 +29,8 @@ export const ROOMS = [
   ['Dining room', 'Ground floor', -68, -14, 11.5, 48, 0, 25],
   ['Hall', 'Ground floor', -12.5, 12.5, -48, 48, 0, 25],
   ['Kitchen', 'Ground floor', 14, 68, 1.5, 48, 0, 25],
-  ['Laundry', 'Ground floor', 14, 42, -48, 0, 0, 25],
-  ['Mudroom', 'Ground floor', 43.5, 68, -48, 0, 0, 25],
+  ['Study', 'Ground floor', 14, 42, -48, 0, 0, 25],
+  ['Laundry', 'Ground floor', 43.5, 68, -48, 0, 0, 25],
   ['Garage', 'Ground floor', 70, 122, -50, 12, -1, 26],
   ["ALEX's room", 'Upstairs', -68, -14, -48, 5, Y.UF, Y.AS[0]],
   ['Bathroom', 'Upstairs', -68, -14, 6.5, 48, Y.UF, Y.AS[0]],
@@ -50,7 +51,7 @@ export function roomAt(x, y, z) {
 // where things are: the landing spot in the yard, the hideout's build pad, spawn points
 export const SPOTS = {
   chest: { x: -55, z: -41, y: Y.UF + 0.6 },   // the toy chest in ALEX's room
-  desk: { x: -40, z: -42, y: Y.UF },          // ALEX's homework desk
+  desk: { x: -40, z: -44.05, y: Y.UF },          // ALEX's homework desk
   pad: { x: -56, z: 34, y: Y.BF },            // the hideout's build pad
   landing: { x: 40, z: 118, y: 0 },           // the landing spot in the yard
 };
@@ -69,13 +70,15 @@ export function buildHouse({ scene, physics, renderer }) {
     grass: tex('grass_ground', 0x5f7a45), tatami: tex('tatami_mat', 0xc8b98a),
     ceiling: flat(0xe9e6df), wood: flat(0x6b4a33), dark: flat(0x2a211b), rail: flat(0xf1eee6), door: flat(0x8a5a3c), metal: flat(0x9aa3ab, { roughness: 0.5, metalness: 0.4 }),
     // wall paint per room, so every room reads at a glance in the dark
-    pLiving: flat(0xc9b08a), pDining: flat(0x9fb59a), pHall: flat(0xd8cdb8), pKitchen: flat(0xe4d58f), pLaundry: flat(0xa9c3cf), pGarage: flat(0x9b958c),
+    pLiving: flat(0xc9b08a), pDining: flat(0x9fb59a), pHall: flat(0xd8cdb8), pKitchen: flat(0xe4d58f), pLaundry: flat(0xa9c3cf), pStudy: flat(0x7d9482), pGarage: flat(0x9b958c),
     pAlex: flat(0x6f8fc4), pBath: flat(0xcfe3e6), pParents: flat(0xc49aa8), pPlay: flat(0xe3a35f), pAttic: flat(0x7a6650), pHub: flat(0x8d6b48),
     glass: new THREE.MeshStandardMaterial({ color: 0x9fc6ff, transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0.1, depthWrite: false }),
     blueprint: new THREE.MeshBasicMaterial({ color: 0x3fd0ff, transparent: true, opacity: 0.35, wireframe: true }),
     glow: new THREE.MeshBasicMaterial({ color: 0xffd27a }), fabric: flat(0x8c3b3b), cloth: flat(0x3b5a8c),
   };
   H.mats = M;
+  for (const k of Object.keys(M)) if (/^p[A-Z]/.test(k) && !/pHub|pAttic|pGarage/.test(k)) M[k].userData.paint = true; // painted room walls get skirting, door frames and curtains
+  M.trim = flat(0xefe9dc); M.curtain = flat(0x8c3b3b, { side: THREE.DoubleSide }); M.rod = flat(0x3a2a20);
 
   // a box with its texture tiled by size (1 repeat = 20 units), so long walls don't stretch
   const TILE = 20;
@@ -105,12 +108,26 @@ export function buildHouse({ scene, physics, renderer }) {
     return out;
   }
   // a wall running along x at depth z0..z1, with openings [[x0, x1, y0, y1], ...]
-  const wallX = (z0, z1, x0, x1, y0, y1, mat, holes = [], o) => cut(x0, x1, y0, y1, holes).forEach(([a, b, c, d]) => box(a, b, c, d, z0, z1, mat, o));
+  const wallX = (z0, z1, x0, x1, y0, y1, mat, holes = [], o = {}) => { cut(x0, x1, y0, y1, holes).forEach(([a, b, c, d]) => box(a, b, c, d, z0, z1, mat, o));
+    const side = o.side ?? (near(z0, Z0 + 0.6) ? 1 : near(z1, Z1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? z0 : z1, side, x0, x1, y0, holes, (a, b, c, d, f0, f1, m) => box(a, b, c, d, f0, f1, m, DECO)); };
   // a wall running along z at x0..x1
-  const wallZ = (x0, x1, z0, z1, y0, y1, mat, holes = [], o) => cut(z0, z1, y0, y1, holes).forEach(([a, b, c, d]) => box(x0, x1, c, d, a, b, mat, o));
+  const wallZ = (x0, x1, z0, z1, y0, y1, mat, holes = [], o = {}) => { cut(z0, z1, y0, y1, holes).forEach(([a, b, c, d]) => box(x0, x1, c, d, a, b, mat, o));
+    const side = o.side ?? (near(x0, X0 + 0.6) ? 1 : near(x1, X1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? x0 : x1, side, z0, z1, y0, holes, (a, b, c, d, f0, f1, m) => box(f0, f1, c, d, a, b, m, DECO)); };
   // a wall that is one paint on one side and another on the other: two layers
-  const wallX2 = (z, x0, x1, y0, y1, matN, matS, holes) => { wallX(z - 0.75, z, x0, x1, y0, y1, matS, holes); wallX(z, z + 0.75, x0, x1, y0, y1, matN, holes); };
-  const wallZ2 = (x, z0, z1, y0, y1, matW, matE, holes) => { wallZ(x - 0.75, x, z0, z1, y0, y1, matW, holes); wallZ(x, x + 0.75, z0, z1, y0, y1, matE, holes); };
+  const wallX2 = (z, x0, x1, y0, y1, matN, matS, holes) => { wallX(z - 0.75, z, x0, x1, y0, y1, matS, holes, { side: -1 }); wallX(z, z + 0.75, x0, x1, y0, y1, matN, holes, { side: 1 }); };
+  const wallZ2 = (x, z0, z1, y0, y1, matW, matE, holes) => { wallZ(x - 0.75, x, z0, z1, y0, y1, matW, holes, { side: -1 }); wallZ(x, x + 0.75, z0, z1, y0, y1, matE, holes, { side: 1 }); };
+  // the trim on the room side of a painted wall: a skirting board, a frame round each doorway, a sill and curtains at each window.
+  // `face` is where the wall's room side is, `side` which way it looks (+1 or -1); put(a0, a1, y0, y1, f0, f1) draws a box lying on it
+  const near = (a, b) => Math.abs(a - b) < 1e-6, DECO = { collide: false, cast: false };
+  function trim(face, side, a0, a1, y0, holes, put) {
+    const draw = (p0, p1, yA, yB, deep, mat) => { const f0 = side < 0 ? face - deep : face, f1 = side < 0 ? face : face + deep; put(Math.max(a0, p0), Math.min(a1, p1), yA, yB, f0, f1, mat); };
+    cut(a0, a1, y0, y0 + 1.3, holes).forEach(([p0, p1, c, d]) => draw(p0, p1, c, d, 0.14, M.trim));
+    for (const [h0, h1, hy0, hy1] of holes) {
+      if (near(hy0, y0) && hy1 - hy0 > 10) { draw(h0 - 0.7, h0, y0, hy1 + 0.7, 0.2, M.trim); draw(h1, h1 + 0.7, y0, hy1 + 0.7, 0.2, M.trim); draw(h0, h1, hy1, hy1 + 0.7, 0.2, M.trim); } // a doorway
+      if (hy0 > y0 + 3) { draw(h0 - 0.6, h1 + 0.6, hy0 - 0.5, hy0, 0.7, M.trim); draw(h0 - 3, h1 + 3, hy1 + 1.2, hy1 + 1.6, 0.5, M.rod);                           // a window: sill, rod, two curtains
+        draw(h0 - 2.6, h0 + 1.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain); draw(h1 - 1.6, h1 + 2.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain); }
+    }
+  }
   const door = (a0, a1, y = 0, h = 21) => [a0, a1, y, y + h];
   const win = (a0, a1, y0, y1) => [a0, a1, y0, y1];
 
@@ -195,23 +212,25 @@ export function buildHouse({ scene, physics, renderer }) {
   // outside walls (stucco outside, room paint inside)
   wallX(Z0, Z0 + 0.6, X0, X1, G0, G1, M.stucco, [door(-5, 5), win(-55, -25, 8, 20), win(25, 38, 8, 20), win(50, 60, 8, 20)]);
   wallX(Z1 - 0.6, Z1, X0, X1, G0, G1, M.stucco, [door(40, 50), win(20, 35, 9, 19), win(-55, -30, 8, 20)]);
-  wallZ(X0, X0 + 0.6, Z0, Z1, G0, G1, M.stucco, [win(20, 40, 8, 20), win(-35, -15, 8, 20)]);
+  wallZ(X0, X0 + 0.6, Z0, Z1, G0, G1, M.stucco, [win(20, 40, 8, 20)]);
   wallZ(X1 - 0.6, X1, Z0, Z1, G0, G1, M.stucco, [door(-40, -30)]);
-  wallX(Z0 + 0.6, Z0 + 2, X0, -14, G0, G1, M.pLiving, [win(-55, -25, 8, 20)]); wallX(Z0 + 0.6, Z0 + 2, -14, 14, G0, G1, M.pHall, [door(-5, 5)]); wallX(Z0 + 0.6, Z0 + 2, 14, 42, G0, G1, M.pLaundry, [win(25, 38, 8, 20)]); wallX(Z0 + 0.6, Z0 + 2, 42, X1, G0, G1, M.pLaundry, [win(50, 60, 8, 20)]);
+  wallX(Z0 + 0.6, Z0 + 2, X0, -14, G0, G1, M.pLiving, [win(-55, -25, 8, 20)]); wallX(Z0 + 0.6, Z0 + 2, -14, 14, G0, G1, M.pHall, [door(-5, 5)]); wallX(Z0 + 0.6, Z0 + 2, 14, 42, G0, G1, M.pStudy, [win(25, 38, 8, 20)]); wallX(Z0 + 0.6, Z0 + 2, 42, X1, G0, G1, M.pLaundry, [win(50, 60, 8, 20)]);
   wallX(Z1 - 2, Z1 - 0.6, X0, -14, G0, G1, M.pDining, [win(-55, -30, 8, 20)]); wallX(Z1 - 2, Z1 - 0.6, -14, 14, G0, G1, M.pHall); wallX(Z1 - 2, Z1 - 0.6, 14, X1, G0, G1, M.pKitchen, [door(40, 50), win(20, 35, 9, 19)]);
-  wallZ(X0 + 0.6, X0 + 2, Z0 + 2, 10, G0, G1, M.pLiving, [win(-35, -15, 8, 20)]); wallZ(X0 + 0.6, X0 + 2, 10, Z1 - 2, G0, G1, M.pDining, [win(20, 40, 8, 20)]);
+  wallZ(X0 + 0.6, X0 + 2, Z0 + 2, 10, G0, G1, M.pLiving); wallZ(X0 + 0.6, X0 + 2, 10, Z1 - 2, G0, G1, M.pDining, [win(20, 40, 8, 20)]);
   wallZ(X1 - 2, X1 - 0.6, Z0 + 2, 0, G0, G1, M.pLaundry, [door(-40, -30)]); wallZ(X1 - 2, X1 - 0.6, 0, Z1 - 2, G0, G1, M.pKitchen);
   // inside walls, with doorways and mouse holes
-  wallZ2(-13.25, -48, 10, G0, G1, M.pLiving, M.pHall, [door(-32, -22), door(-41, -39, G0, 2.2)]);
-  wallZ2(-13.25, 11.5, 48, G0, G1, M.pDining, M.pHall, [door(26, 36)]);
-  wallX2(10.75, -68, -14, G0, G1, M.pDining, M.pLiving, [door(-45, -35)]);
-  wallZ2(13.25, 1.5, 48, G0, G1, M.pHall, M.pKitchen, [door(32, 44)]);
-  wallZ2(13.25, -48, 1.5, G0, G1, M.pHall, M.pLaundry, [door(-32, -20)]);
-  wallX2(0.75, 14, 68, G0, G1, M.pKitchen, M.pLaundry, [door(29, 31.2, G0, 2.2)]);
-  wallZ2(42.75, -48, 0, G0, G1, M.pLaundry, M.pLaundry, [door(-25, -15)]);
+  wallZ2(-13.25, -48, 10, G0, G1, M.pLiving, M.pHall, [door(-36, -20), door(-45, -43, G0, 2.2)]); // a wide arch, and a mouse hole behind the plant
+  wallZ2(-13.25, 11.5, 48, G0, G1, M.pDining, M.pHall, [door(30, 48)]);                             // the back of the house is open: dining, hall, kitchen
+  wallX2(10.75, -68, -14, G0, G1, M.pDining, M.pLiving, [door(-56, -34)]);
+  wallZ2(13.25, 1.5, 48, G0, G1, M.pHall, M.pKitchen, [door(30, 48)]);
+  wallZ2(13.25, -48, 1.5, G0, G1, M.pHall, M.pStudy, [door(-32, -20)]);
+  wallX2(0.75, 14, 42.75, G0, G1, M.pKitchen, M.pStudy, [door(29, 31.2, G0, 2.2)]);                  // a mouse hole under the study sofa
+  wallX2(0.75, 42.75, 68, G0, G1, M.pKitchen, M.pLaundry, [door(50, 60)]);
+  wallZ2(42.75, -48, 0, G0, G1, M.pStudy, M.pLaundry, [door(-25, -23, G0, 2.2)]);                   // study to laundry: toys only
+  box(-68, -65.2, 15, G1, -29.5, -8.5, M.pLiving);                                                  // the chimney breast over the fireplace
   // glass in the windows (solid: you can't climb out of a window)
   for (const [x0, x1, z0, z1, y0, y1] of [[-55, -25, -49.8, -49.6, 8, 20], [25, 38, -49.8, -49.6, 8, 20], [50, 60, -49.8, -49.6, 8, 20], [20, 35, 49.6, 49.8, 9, 19], [-55, -30, 49.6, 49.8, 8, 20]]) box(x0, x1, y0, y1, z0, z1, M.glass, { cast: false });
-  for (const [z0, z1, y0, y1] of [[20, 40, 8, 20], [-35, -15, 8, 20]]) box(-69.8, -69.6, y0, y1, z0, z1, M.glass, { cast: false });
+  for (const [z0, z1, y0, y1] of [[20, 40, 8, 20]]) box(-69.8, -69.6, y0, y1, z0, z1, M.glass, { cast: false });
   // the front door (shut) and the back door with its cat flap
   box(-5, 5, 0, 21, -49.4, -48.8, M.door);
   box(40, 50, 3.6, 21, 49.2, 49.8, M.door); box(40, 43.8, 0, 3.6, 49.2, 49.8, M.door); box(46.2, 50, 0, 3.6, 49.2, 49.8, M.door);
@@ -249,6 +268,21 @@ export function buildHouse({ scene, physics, renderer }) {
   box(-12.5, -11.9, U0, Y.AF, 14.2, 14.6, M.wood, { collide: false }); box(-12.5, -11.9, U0, Y.AF, 19.4, 19.8, M.wood, { collide: false });
   H.nets.push(net(-12.5, -10.9, U0, Y.AF + 1.0, 14.2, 19.8, 'volume'));
 
+  // ---------- pictures and posters: pic(the way the wall runs, where its face is, which way it looks, along, bottom, wide, high, color) ----------
+  const frame = flat(0x3a2a20);
+  const pic = (axis, face, side, c, y, w, h, color) => { const mat = flat(color);
+    for (const [g, yy, ww, hh, deep, m] of [[0, y, w + 0.8, h + 0.8, 0.18, frame], [0.18, y + 0.4, w, h, 0.06, mat]]) { const f0 = face + side * g, f1 = face + side * (g + deep), a = Math.min(f0, f1), b = Math.max(f0, f1), p0 = c - ww / 2, p1 = c + ww / 2;
+      if (axis === 'x') box(p0, p1, yy, yy + hh, a, b, m, DECO); else box(a, b, yy, yy + hh, p0, p1, m, DECO); } };
+  pic('z', -14, -1, -5, 10.5, 9, 6.5, 0x4f7f9a); pic('x', -48, 1, -62, 10, 5, 7, 0xc98a4b);            // living room
+  pic('z', -14, -1, 21, 10.5, 8, 6, 0xb5654a); pic('x', 11.5, 1, -24, 10.5, 7, 5.5, 0x5c7fae);      // dining room
+  for (const [z, c] of [[-12, 0x8aa3b5], [-4, 0xc9a27a], [4, 0x9a6a7a], [18, 0x6f8f6a]]) pic('z', -12.5, 1, z, 11.5, 4.6, 5.6, c);                // family photos down the hall
+  pic('x', 0, -1, 26, 10.5, 11, 6.5, 0x466a8a); pic('z', 14, 1, -40, 11.5, 5, 6.5, 0xd4c08a);                                                      // study
+  pic('z', 43.5, 1, -40, 13, 6, 5, 0xe0d7c0);                                                            // laundry
+  pic('z', -68, 1, -20, U0 + 10.5, 7, 9, 0xd94f3a); pic('z', -68, 1, -38, U0 + 9, 5.5, 8, 0x3fb38a); pic('z', -14, -1, -3.5, U0 + 13.5, 6, 7, 0xf2c230); pic('x', -48, 1, -22, U0 + 8, 6, 9, 0x7a4fd9); // ALEX's posters
+  pic('z', 68, -1, -20, U0 + 11.5, 10, 6, 0x9a7f8f); pic('z', 14, 1, 1.5, U0 + 10, 4, 5.5, 0xd8c9a8);                                              // the parents' room
+  pic('z', 14, 1, 22, U0 + 9, 7, 8, 0x3f8fd9); pic('z', 14, 1, 12, U0 + 15, 4.5, 4.5, 0xe86a4a); pic('z', 68, -1, 43.5, U0 + 12.5, 5, 7, 0x62c76a); // playroom
+  pic('z', -12.5, 1, 3, U0 + 10.5, 6, 7, 0xb59a6a); pic('z', 12.5, -1, -38, U0 + 11, 5, 6.5, 0x6a8fb5); pic('z', -68, 1, 44, U0 + 11, 4.5, 5.5, 0x9fd0d8); // upstairs hall, bathroom
+
   // ---------- roof (outside only) ----------
   const tri = new THREE.Shape([new THREE.Vector2(-54, 0), new THREE.Vector2(54, 0), new THREE.Vector2(0, 26)]);
   const roofG = new THREE.ExtrudeGeometry(tri, { depth: 146, bevelEnabled: false }); roofG.rotateY(Math.PI / 2); roofG.translate(-73, Y.AS[1], 0);
@@ -279,7 +313,7 @@ export function buildHouse({ scene, physics, renderer }) {
 
   // ---------- ALEX's homework on his desk: an open book and a pile of papers ----------
   const paper = flat(0xf3f1ea);
-  for (let i = 0; i < 6; i++) box(SPOTS.desk.x - 3 + i * 0.3, SPOTS.desk.x + 1 + i * 0.3, U0 + 7.6 + i * 0.05, U0 + 7.65 + i * 0.05, SPOTS.desk.z - 2 + i * 0.2, SPOTS.desk.z + 1 + i * 0.2, paper, { collide: false, cast: false });
+  for (let i = 0; i < 6; i++) box(SPOTS.desk.x - 3 + i * 0.3, SPOTS.desk.x + 1 + i * 0.3, U0 + 7.46 + i * 0.05, U0 + 7.51 + i * 0.05, SPOTS.desk.z - 0.5 + i * 0.2, SPOTS.desk.z + 2.5 + i * 0.2, paper, { collide: false, cast: false });
 
   // ---------- lights: a dim moon, and a few warm lamps ----------
   H.lamps = [
@@ -295,7 +329,7 @@ export function buildHouse({ scene, physics, renderer }) {
   ];
 
   // furniture and props: Kenney's Furniture Kit, sized to the house. Loaded after the shell so the house is walkable at once
-  H.ready = TEST ? Promise.resolve() : furnish(H, scene, physics).catch(e => console.warn('[house] furniture', e));
+  H.ready = TEST ? Promise.resolve() : furnish(H, scene, physics, { Y, SPOTS }).catch(e => console.warn('[house] furniture', e));
 
   H.shell = mergeStatic(grp); scene.add(H.shell);
   return H;
@@ -316,91 +350,4 @@ export function chopperGhost(mat) {
   add(new THREE.BoxGeometry(0.3, 0.3, 8), -2.2, 0.4, 0); add(new THREE.BoxGeometry(0.3, 0.3, 8), 2.2, 0.4, 0);
   add(new THREE.BoxGeometry(0.2, 1.6, 0.2), -2.2, 1.2, -2); add(new THREE.BoxGeometry(0.2, 1.6, 0.2), 2.2, 1.2, -2); add(new THREE.BoxGeometry(0.2, 1.6, 0.2), -2.2, 1.2, 2); add(new THREE.BoxGeometry(0.2, 1.6, 0.2), 2.2, 1.2, 2);
   return g;
-}
-
-// ---------- furniture ----------
-// [model, x, z, y, height, turn (quarter turns), collide: 'mesh' | 'box' | false, climbable]
-// Beds, sofas and the like stand on legs (LEGS: how high), so a toy can run and hide underneath. HOLLOW ones can be climbed out of from inside.
-const LEGS = { bedSingle: 1.7, bedDouble: 1.7, loungeSofa: 1.5, loungeChair: 1.4, loungeChairRelax: 1.4, cabinetTelevision: 1.3, sideTableDrawers: 1.3, bathtub: 1.4, benchCushion: 1.3, bookcaseClosedWide: 1.3 };
-const HOLLOW = new Set(['cardboardBoxOpen', 'bathtub']);
-const U = Y.UF;
-const FURNITURE = [
-  // ALEX's room
-  ['bedSingle', -62, -12, U, 6, 1, 'mesh', true], ['desk', SPOTS.desk.x, SPOTS.desk.z, U, 7.6, 0, 'mesh', true], ['chairDesk', SPOTS.desk.x, SPOTS.desk.z + 6, U, 9, 2, 'mesh', true],
-  ['lampSquareTable', SPOTS.desk.x + 4, SPOTS.desk.z - 1, U + 7.6, 4, 0, false, false], ['bookcaseOpen', -20, -40, U, 18, 3, 'mesh', true], ['rugRound', -38, -20, U, 0.2, 0, false, false],
-  ['computerScreen', SPOTS.desk.x - 4, SPOTS.desk.z - 2, U + 7.6, 3.2, 0, false, false], ['books', -20, -28, U, 2.5, 0, 'box', true], ['cardboardBoxOpen', -60, 0, U, 5, 0, 'mesh', true],
-  ['bear', -50, -46, U, 4, 0, 'box', true], ['sideTable', -66, -2, U, 6, 1, 'mesh', true], ['lampRoundTable', -66, -2, U + 6, 4, 0, false, false],
-  // bathroom
-  ['bathtub', -58, 40, U, 6, 0, 'mesh', true], ['toilet', -20, 44, U, 7, 2, 'mesh', true], ['bathroomSink', -40, 45, U, 9, 2, 'mesh', true], ['bathroomCabinet', -30, 45, U, 9, 2, 'mesh', true],
-  ['bathroomMirror', -40, 46.5, U + 12, 6, 2, false, false], ['shower', -24, 14, U, 22, 0, 'mesh', false],
-  // parents' room
-  ['bedDouble', 50, -20, U, 6, 3, 'mesh', true], ['sideTableDrawers', 64, -38, U, 6, 3, 'mesh', true], ['sideTableDrawers', 64, -2, U, 6, 3, 'mesh', true], ['lampRoundTable', 64, -38, U + 6, 4, 0, false, false],
-  ['bookcaseClosedDoors', 18, -2, U, 18, 1, 'box', true], ['coatRackStanding', 20, -44, U, 17, 0, 'mesh', true], ['rugRectangle', 45, -20, U, 0.2, 0, false, false],
-  // playroom
-  ['bookcaseOpenLow', 40, 46, U, 9, 2, 'mesh', true], ['cardboardBoxClosed', 60, 40, U, 5, 0, 'box', true], ['cardboardBoxOpen', 55, 20, U, 5, 1, 'mesh', true], ['loungeChair', 25, 20, U, 8, 1, 'mesh', true],
-  ['televisionVintage', 64, 25, U, 7, 3, 'box', true], ['rugSquare', 42, 26, U, 0.2, 0, false, false], ['pillow', 30, 35, U, 1.5, 0, 'box', true],
-  // upstairs hall
-  ['plantSmall1', -10, 45, U, 4, 0, 'box', false], ['sideTable', -8, -42, U, 7, 0, 'mesh', true],
-  // living room
-  ['loungeSofa', -40, -10, 0, 8, 2, 'mesh', true], ['loungeChairRelax', -60, -30, 0, 9, 1, 'mesh', true], ['tableCoffee', -40, -24, 0, 4.5, 0, 'mesh', true], ['cabinetTelevision', -40, -46, 0, 6, 0, 'mesh', true],
-  ['televisionModern', -40, -46, 6, 8, 0, false, false], ['lampRoundFloor', -64, -44, 0, 16, 0, 'mesh', true], ['bookcaseClosedWide', -22, -6, 0, 18, 3, 'box', true], ['rugRectangle', -40, -24, 0, 0.2, 0, false, false],
-  ['plantSmall2', -18, -45, 0, 5, 0, 'box', false], ['speaker', -54, -46, 0, 10, 0, 'box', true],
-  // dining room
-  ['table', -42, 30, 0, 7.5, 0, 'mesh', true], ['chair', -50, 24, 0, 9, 0, 'mesh', true], ['chair', -34, 24, 0, 9, 0, 'mesh', true], ['chair', -50, 36, 0, 9, 2, 'mesh', true], ['chair', -34, 36, 0, 9, 2, 'mesh', true],
-  ['bookcaseClosedDoors', -22, 44, 0, 18, 2, 'box', true], ['pottedPlant', -64, 14, 0, 10, 0, 'box', false],
-  // kitchen
-  ['kitchenFridgeLarge', 64, 42, 0, 18, 3, 'box', false], ['kitchenCabinet', 64, 32, 0, 9, 3, 'mesh', true], ['kitchenStove', 64, 24, 0, 9, 3, 'box', true], ['kitchenCabinet', 64, 16, 0, 9, 3, 'mesh', true],
-  ['kitchenSink', 26, 46, 0, 9, 2, 'box', true], ['kitchenCabinetDrawer', 34, 46, 0, 9, 2, 'box', true], ['kitchenCabinet', 18, 46, 0, 9, 2, 'mesh', true],
-  ['kitchenCabinetUpper', 64, 32, 14, 7, 3, false, false], ['kitchenBar', 40, 22, 0, 9, 0, 'box', true], ['kitchenBar', 48, 22, 0, 9, 0, 'box', true],
-  ['stoolBar', 40, 15, 0, 7, 0, 'mesh', true], ['stoolBar', 48, 15, 0, 7, 0, 'mesh', true], ['kitchenMicrowave', 64, 16, 9, 3, 3, false, false], ['toaster', 34, 46, 9, 2, 2, false, false], ['trashcan', 20, 4, 0, 6, 0, 'box', true],
-  ['kitchenCoffeeMachine', 64, 32, 9, 3, 3, false, false],
-  // laundry and mudroom
-  ['washer', 36, -44, 0, 9, 0, 'box', true], ['dryer', 28, -44, 0, 9, 0, 'box', true], ['coatRack', 66, -20, 10, 4, 3, false, false], ['benchCushion', 60, -44, 0, 4.5, 0, 'mesh', true],
-  ['rugDoormat', 64, -35, 0, 0.2, 1, false, false], ['trashcan', 18, -6, 0, 6, 0, 'box', true],
-  // hall
-  ['coatRackStanding', -8, -44, 0, 17, 0, 'mesh', true], ['rugDoormat', 0, -45, 0, 0.2, 0, false, false], ['plantSmall3', -10, 45, 0, 4, 0, 'box', false], ['sideTable', 8, -38, 0, 7, 0, 'mesh', true],
-  // basement
-  ['washerDryerStacked', 60, -44, Y.BF, 17, 0, 'box', true], ['cardboardBoxClosed', 40, 40, Y.BF, 5, 0, 'box', true], ['cardboardBoxClosed', 46, 40, Y.BF, 5, 1, 'box', true], ['cardboardBoxClosed', 43, 40, Y.BF + 5, 5, 0, 'box', true],
-  ['cardboardBoxOpen', 20, 30, Y.BF, 5, 0, 'mesh', true], ['bookcaseOpen', -30, 46, Y.BF, 18, 2, 'mesh', true], ['desk', -20, -44, Y.BF, 8, 0, 'mesh', true], ['chair', -20, -38, Y.BF, 9, 2, 'mesh', true],
-  ['loungeSofa', 30, -10, Y.BF, 8, 1, 'mesh', true], ['televisionVintage', 50, -10, Y.BF, 7, 3, 'box', true],
-  // the hideout: junk the toys made home
-  ['cardboardBoxOpen', -64, 28, Y.BF, 5, 0, 'mesh', true], ['books', -48, 44, Y.BF, 2.5, 1, 'box', true], ['pillowBlue', -48, 28, Y.BF, 1.5, 0, 'box', true],
-  // garage
-  // the yard: trees, bushes and flowers, and the neighbours' houses beyond the fence
-  ['kenney-suburban/tree-large', -70, 100, 0, 90, 0, 'trunk', false], ['kenney-suburban/tree-large', 110, 130, 0, 80, 1, 'trunk', false], ['kenney-suburban/tree-small', -20, 135, 0, 45, 0, 'trunk', false],
-  ['kenney-suburban/tree-small', 95, 70, 0, 40, 2, 'trunk', false], ['kenney-suburban/tree-large', -60, -80, 0, 85, 0, 'trunk', false], ['kenney-suburban/tree-small', 60, -80, 0, 45, 1, 'trunk', false],
-  ['kenney-nature/plant_bushLarge', -30, 60, 0, 9, 0, 'box', true], ['kenney-nature/plant_bushLarge', 0, 58, 0, 8, 1, 'box', true], ['kenney-nature/plant_bushDetailed', 75, 60, 0, 7, 0, 'box', true],
-  ['kenney-nature/plant_bushLarge', -85, 140, 0, 10, 2, 'box', true], ['kenney-nature/plant_bush', 20, 145, 0, 6, 0, 'box', true], ['kenney-nature/plant_bushDetailed', 125, 100, 0, 8, 1, 'box', true],
-  ['kenney-nature/flower_redA', 10, 70, 0, 2.5, 0, false, false], ['kenney-nature/flower_yellowB', 14, 72, 0, 2.5, 0, false, false], ['kenney-nature/flower_purpleA', 12, 75, 0, 2.5, 0, false, false],
-  ['kenney-nature/rock_largeA', 70, 140, 0, 6, 0, 'mesh', true], ['kenney-nature/log', -40, 120, 0, 3, 1, 'mesh', true], ['kenney-nature/stump_round', 0, 110, 0, 4, 0, 'mesh', true],
-  ['kenney-nature/grass_large', 30, 100, 0, 2, 0, false, false], ['kenney-nature/grass_large', 50, 130, 0, 2, 0, false, false], ['kenney-nature/grass_large', -10, 90, 0, 2, 0, false, false],
-  ['kenney-suburban/building-type-c', -40, 240, 0, 110, 2, false, false], ['kenney-suburban/building-type-f', 90, 245, 0, 110, 2, false, false], ['kenney-suburban/building-type-k', 220, 0, 0, 110, 3, false, false],
-  ['kenney-suburban/building-type-a', -200, 20, 0, 110, 1, false, false], ['kenney-suburban/building-type-h', 0, -210, 0, 110, 0, false, false],
-  ['desk', 110, -44, 0, 9, 0, 'mesh', true], ['bookcaseOpen', 118, -20, 0, 18, 3, 'mesh', true], ['cardboardBoxClosed', 116, 4, 0, 5, 0, 'box', true], ['cardboardBoxClosed', 110, 4, 0, 5, 0, 'box', true], ['trashcan', 76, 6, 0, 8, 0, 'box', true],
-];
-
-async function furnish(H, scene, physics) {
-  const plain = new Map(); // Kenney's unlit materials become lit ones (else they glow in the dark), shared by color
-  const lit = m => { const key = (m.color ? m.color.getHexString() : '') + (m.map ? m.map.uuid : ''); if (!plain.has(key)) plain.set(key, new THREE.MeshStandardMaterial({ color: m.color, map: m.map || null, roughness: 0.8 })); return plain.get(key); };
-  const all = new THREE.Group(), legMat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.8 });
-  await Promise.all(FURNITURE.map(async ([name, x, z, y, h, turn, collide, climb]) => {
-    const o = await lib(name.includes('/') ? `${name}.glb` : `kenney-furniture/${name}.glb`);
-    o.rotation.y = turn * Math.PI / 2; o.updateMatrixWorld(true);
-    let b = new THREE.Box3().setFromObject(o); const s = h / Math.max(0.01, b.max.y - b.min.y); o.scale.setScalar(s); o.updateMatrixWorld(true);
-    const legs = LEGS[name] || 0;
-    b = new THREE.Box3().setFromObject(o); o.position.set(x - (b.min.x + b.max.x) / 2, y + legs - b.min.y, z - (b.min.z + b.max.z) / 2); o.updateMatrixWorld(true);
-    b = new THREE.Box3().setFromObject(o);
-    if (legs) { // four feet, and a plate under the body so nothing gets up inside it
-      const w = Math.min(0.7, (b.max.x - b.min.x) / 6), ins = 0.25;
-      for (const lx of [b.min.x + ins, b.max.x - ins - w]) for (const lz of [b.min.z + ins, b.max.z - ins - w]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(w, legs, w), legMat); leg.position.set(lx + w / 2, y + legs / 2, lz + w / 2); all.add(leg); physics.staticBox({ size: [w, legs, w], pos: leg.position.toArray() }); }
-      physics.staticBox({ size: [b.max.x - b.min.x, 0.3, b.max.z - b.min.z], pos: [(b.min.x + b.max.x) / 2, y + legs + 0.15, (b.min.z + b.max.z) / 2] });
-    }
-    o.traverse(m => { if (m.isMesh) { m.material = lit(m.material); m.castShadow = h > 3; m.receiveShadow = true; if (collide === 'mesh') physics.staticMesh(m); } });
-    if (collide === 'trunk') { const c = b.getCenter(new THREE.Vector3()), w = (b.max.x - b.min.x) * 0.12; physics.staticBox({ size: [w, b.max.y - b.min.y, w], pos: [c.x, c.y, c.z] }); }
-    if (collide === 'box') { const sz = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()); physics.staticBox({ size: sz.toArray(), pos: c.toArray() }); }
-    if (climb) H.nets.push({ min: { x: b.min.x, y: y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z }, kind: 'shell', hollow: HOLLOW.has(name), under: legs ? y + legs : 0 });
-    H.props.push({ name, box: b, floor: y, legs }); all.add(o);
-  }));
-  const merged = mergeStatic(all); merged.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-  scene.add(merged); H.furniture = merged; return merged;
 }

@@ -8,6 +8,7 @@ import { sfx, libSound } from './kit/audio.js';
 import { lib, animator, fitHeight, libSky } from './kit/assets.js';
 import { buildHouse, roomAt, ROOMS, SPOTS, Y } from './house.js';
 import { createMover } from './move.js';
+import { GROUPS } from './furniture.js';
 
 // the two sizes. 1 unit = 10 cm
 export const SIZE = {
@@ -102,7 +103,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     let pos, yaw;
     if (role === 'alex') { pos = [SPOTS.desk.x, Y.UF + 0.2, SPOTS.desk.z + 16]; yaw = 0; }
     else { pos = [SPOTS.chest.x - 4 + (seat % 4) * 2.6, Y.UF + 0.8, SPOTS.chest.z - 1.5 + Math.floor(seat / 4) * 3]; yaw = Math.PI * 0.75; }
-    G.me = physics.character({ pos, radius: S.r, height: S.h, step: S.step, slope: role === 'alex' ? 50 : 55 });
+    G.me = physics.character({ pos, radius: S.r, height: S.h, step: S.step, slope: role === 'alex' ? 50 : 55, groups: GROUPS[role] });
     G.me.ctl.enableSnapToGround(role === 'alex' ? 2.2 : 0.3);
     G.mv = createMover({ body: G.me, S, gravity: physics.gravity, nets: role === 'toy' ? () => (G.house ? G.house.nets : []) : null });
     const tp = G.me.teleport; G.me.teleport = (x, y, z) => { tp(x, y, z); G.mv.teleported(); };
@@ -127,7 +128,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (pick) return; pick = document.createElement('div'); pick.className = 'nk-overlay'; pick.id = 'ax-pick';
     pick.innerHTML = `<div class="nk-panel"><p class="nk-lbl">Who's the giant?</p><h1>ALEX: HOMEWORK OVERLOAD</h1>
       <p class="nk-hint">One friend plays ALEX. Everyone else is one of his toys.</p><ul id="ax-list"></ul>
-      <div class="nk-row"><button id="ax-alex">Be ALEX</button><button id="ax-begin" class="nk-main" data-default>Begin</button></div><p class="nk-hint" id="ax-wait"></p></div>`;
+      <div class="nk-row"><button id="ax-alex">Be ALEX</button><button id="ax-begin" class="nk-main" data-default>Begin</button></div><p class="nk-hint" id="ax-wait"></p>
+      <p class="ax-credits">Models by Kenney, Zsky (CC BY 4.0) and Mixamo. Skies and textures by Poly Haven.</p></div>`;
     document.body.appendChild(pick);
     pick.querySelector('#ax-alex').onclick = () => net.send({ t: G.roles.alex === net.myId ? 'unclaim' : 'claim' });
     pick.querySelector('#ax-begin').onclick = () => net.host && G.begin();
@@ -143,7 +145,16 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   }
   const hidePick = () => { if (!pick) return; pick.remove(); pick = null; input.menu(null); };
   G.claimAlex = () => net.send({ t: 'claim' }); // for the tests
-  G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; // for the tests and tests/probe.mjs
+  G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; G.groups = GROUPS;
+  // one storey seen from straight above, as a PNG data URL (tests/plan.mjs): east is right, north is down
+  G.planView = (y0, y1, [x0, x1, z0, z1] = [-72, 124, -52, 52], k = 8) => {
+    const c = new THREE.OrthographicCamera(-(x1 - x0) / 2, (x1 - x0) / 2, (z1 - z0) / 2, -(z1 - z0) / 2, 0.05, y1 - y0);
+    c.position.set((x0 + x1) / 2, y1, (z0 + z1) / 2); c.up.set(0, 0, -1); c.lookAt((x0 + x1) / 2, y0, (z0 + z1) / 2);
+    const amb = new THREE.AmbientLight(0xffffff, 2.2), bg = scene.background, size = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio(), sh = renderer.shadowMap.enabled;
+    scene.add(amb); scene.background = new THREE.Color(0x101014); renderer.shadowMap.enabled = false; renderer.setPixelRatio(1); renderer.setSize((x1 - x0) * k, (z1 - z0) * k, false);
+    renderer.render(scene, c); const url = renderer.domElement.toDataURL('image/png');
+    scene.remove(amb); scene.background = bg; renderer.shadowMap.enabled = sh; renderer.setPixelRatio(pr); renderer.setSize(size.x, size.y, false); return url;
+  }; // for the tests and tests/probe.mjs
   G.begin = () => { if (!net.host) return; G.phase = 'play'; net.broadcast({ t: 'begin', roles: G.roles }); };
   function onBegin(roles) {
     G.roles = roles; hidePick(); if (G.phase === 'play' && G.me) return; G.phase = 'play';

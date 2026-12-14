@@ -25,7 +25,7 @@ await page.evaluate(() => { KIT.game.running = false; }); // stop the game movin
 
 const res = await page.evaluate(async role => {
   const P = KIT.physics, W = P.world, S = KIT.game.sizes[role], rooms = KIT.game.rooms;
-  const C = P.character({ pos: [0, 100, 0], radius: S.r, height: S.h, step: S.step, slope: role === 'alex' ? 50 : 55 });
+  const C = P.character({ pos: [0, 100, 0], radius: S.r, height: S.h, step: S.step, slope: role === 'alex' ? 50 : 55, groups: KIT.game.groups[role] });
   C.ctl.enableSnapToGround(role === 'alex' ? 2.2 : 0.3);
   KIT.game.me.body.setTranslation({ x: 0, y: -500, z: 0 }, true); // park my real body out of the way
   W.propagateModifiedBodyPositionsToColliders && W.propagateModifiedBodyPositionsToColliders();
