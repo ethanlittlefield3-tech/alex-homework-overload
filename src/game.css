@@ -8,3 +8,17 @@ body.nk-ingame #ax-room { display: block; }
 #ax-pick li b { margin-left: auto; color: #ffd23f; letter-spacing: .06em; }
 #ax-pick .hide { display: none; }
 #ax-pick .ax-credits { margin: 14px 0 0; font-size: 11px; opacity: .55; text-align: center; }
+/* the loading bar: up until the whole house is ready to draw */
+#ax-load { position: fixed; left: 50%; bottom: max(28px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 40; width: min(360px, 80vw); text-align: center; pointer-events: none; }
+#ax-load.hide { display: none; }
+#ax-load p { margin: 0 0 8px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: #ffd23f; }
+#ax-load div { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+#ax-load i { display: block; height: 100%; background: #ffd23f; transform-origin: left; transform: scaleX(0); transition: transform .2s linear; }
+#cv { transition: opacity .7s ease; }
+body.ax-loading #cv { opacity: 0; }
+/* small motions: the room name slides in when it changes, the key hints step back after a while */
+#ax-room.pop { animation: ax-pop .45s ease-out; }
+@keyframes ax-pop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+#nk-hud.ax-dim { animation: ax-dim 1.5s 12s forwards; }
+@keyframes ax-dim { to { opacity: .28; } }
+@media (prefers-reduced-motion: reduce) { #ax-room.pop { animation: none; } #cv { transition: none; } }

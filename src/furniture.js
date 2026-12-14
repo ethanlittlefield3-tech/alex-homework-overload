@@ -8,8 +8,8 @@
 //   ALEX collides only with the big things, as plain boxes, and walks straight through chairs, plants, boxes and other
 //   clutter, so he never snags on anything.
 import * as THREE from 'three';
-import { lib } from './kit/assets.js';
-import { mergeStatic } from './kit/quality.js';
+import { lib, libUrl, preload } from './kit/assets.js';
+import { mergeStaticAsync } from './kit/quality.js';
 import { DIMS } from './dims.js';
 
 // Rapier interaction groups (membership << 16 | filter)
@@ -238,15 +238,21 @@ export function layout({ Y, SPOTS }) {
   return L;
 }
 
-export async function furnish(H, scene, physics, plan) {
+// where a thing is, for merging: one storey of one part of the house, so what is out of sight is not drawn
+export const cellOf = c => Math.abs(c.x - 26) > 100 || Math.abs(c.z) > 56 ? 'yard' : (c.y < -3 ? 'B' : c.y < 27 ? 'G' : c.y < 54.5 ? 'U' : 'A') + (c.x < -13 ? 0 : c.x < 13 ? 1 : c.x < 70 ? 2 : 3) + (c.z < 0 ? 0 : 1);
+
+// Loads and places everything in small steps, so the page never freezes: tick() is awaited between steps (kit's slicer),
+// onProgress(0..1) feeds the loading bar. Returns the merged group; the caller adds it to the scene once its shaders are ready.
+export async function furnish(H, physics, plan, { tick = () => { }, onProgress = () => { } } = {}) {
   const plain = new Map(); // unlit materials become lit ones (else they glow in the dark), shared by color
   // Zsky's plain colors are close to black: give wood, metal, glass and mats a color that shows in a dim house
   const TINT = [[/tv|screen/i, 0x101014], [/wood/i, 0x7a5638], [/metal|steel|iron/i, 0x8d9299], [/glass|mirror/i, 0xa9c9d8], [/mat\d|gym|bag|leather/i, 0x35558f], [/shade/i, 0xd9c9a0], [/fabric|cloth|cushion/i, 0x8a6a5c]];
   const tint = m => { const c = m.color; if (!c || m.map || Math.max(c.r, c.g, c.b) > 0.06) return c; const t = TINT.find(([re]) => re.test(m.name || '')); return new THREE.Color(t ? t[1] : 0x3a3a40); };
   const lit = m => { const col = tint(m), key = (col ? col.getHexString() : '') + (m.map ? m.map.uuid : ''); if (!plain.has(key)) plain.set(key, new THREE.MeshStandardMaterial({ color: col, map: m.map || null, roughness: 0.8 })); return plain.get(key); };
   const all = new THREE.Group(), legMat = new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 0.8 });
-  const items = layout(plan);
-  await Promise.all(items.map(async it => {
+  const items = layout(plan), files = [...new Set(items.map(it => fileOf(it.n) + '.glb'))]; let done = 0;
+  await preload(files.map(libUrl), p => onProgress(0.55 * p), tick); // each file fetched and opened once; lib() keeps it
+  for (const it of items) {
     const o = await lib(fileOf(it.n) + '.glb'); const short = it.n;
     o.rotation.y = it.turn * Math.PI / 2; o.updateMatrixWorld(true);
     let b = new THREE.Box3().setFromObject(o);
@@ -270,7 +276,8 @@ export async function furnish(H, scene, physics, plan) {
     // toys can climb anything they bump into that stands on a floor
     if (kind !== 'none' && kind !== 'trunk' && !it.onTop && h >= 1.2 && !/building|tree/.test(short)) H.nets.push({ min: { x: b.min.x, y: it.y, z: b.min.z }, max: { x: b.max.x, y: b.max.y, z: b.max.z }, kind: 'shell', hollow: HOLLOW.test(short), under: it.legs ? it.y + it.legs : 0 });
     H.props.push({ name: short, box: b, floor: it.y, legs: it.legs, big, kind, onTop: !!it.onTop }); all.add(o);
-  }));
-  const merged = mergeStatic(all); merged.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
-  scene.add(merged); H.furniture = merged; return merged;
+    onProgress(0.55 + 0.3 * ++done / items.length); await tick();
+  }
+  const merged = await mergeStaticAsync(all, { bake: true, cell: cellOf }, tick); merged.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+  onProgress(0.9); H.furniture = merged; return merged;
 }

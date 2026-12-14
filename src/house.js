@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { TEST } from './kit/config.js';
 import { libMaterial, lib } from './kit/assets.js';
 import { mergeStatic } from './kit/quality.js';
-import { furnish } from './furniture.js';
+import { furnish, cellOf } from './furniture.js';
 
 // heights
 export const Y = {
@@ -56,7 +56,7 @@ export const SPOTS = {
   landing: { x: 40, z: 118, y: 0 },           // the landing spot in the yard
 };
 
-export function buildHouse({ scene, physics, renderer }) {
+export function buildHouse({ scene, physics, tick, onProgress }) {
   const H = { nets: [], soft: [], lights: [], props: [], ready: null };
   const grp = new THREE.Group(); grp.name = 'house';
 
@@ -328,10 +328,10 @@ export function buildHouse({ scene, physics, renderer }) {
     [96, 22, -20, 0xd0e0ff, 25, 60],                                // garage
   ];
 
-  // furniture and props: Kenney's Furniture Kit, sized to the house. Loaded after the shell so the house is walkable at once
-  H.ready = TEST ? Promise.resolve() : furnish(H, scene, physics, { Y, SPOTS }).catch(e => console.warn('[house] furniture', e));
+  // furniture and props, loaded and placed in small steps. The game adds the group it resolves to once its shaders are ready
+  H.furnished = TEST ? Promise.resolve(null) : furnish(H, physics, { Y, SPOTS }, { tick, onProgress }).catch(e => { console.warn('[house] furniture', e); return null; });
 
-  H.shell = mergeStatic(grp); scene.add(H.shell);
+  H.shell = mergeStatic(grp, { bake: true, cell: cellOf }); scene.add(H.shell);
   return H;
 }
 

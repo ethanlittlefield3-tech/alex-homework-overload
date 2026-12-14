@@ -7,6 +7,7 @@ import { Interp } from './kit/net.js';
 import { sfx, libSound } from './kit/audio.js';
 import { lib, animator, fitHeight, libSky } from './kit/assets.js';
 import { buildHouse, roomAt, ROOMS, SPOTS, Y } from './house.js';
+import { slicer } from './kit/quality.js';
 import { createMover } from './move.js';
 import { GROUPS } from './furniture.js';
 
@@ -34,29 +35,82 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   const hemi = new THREE.HemisphereLight(0x8a9cd8, 0x2a2018, 0.55); scene.add(hemi);
   const moon = new THREE.DirectionalLight(0xb8c8ff, 0.9); moon.position.set(-120, 160, 140); moon.castShadow = true;
   Object.assign(moon.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 10, far: 520 }); moon.shadow.bias = -0.0008; moon.shadow.normalBias = 0.4; moon.target.position.set(20, 0, 30); scene.add(moon, moon.target);
-  const lamps = [];
+  // Nothing in the house moves, so the moon's shadows are drawn once (and again when the quality changes), not every frame.
+  moon.shadow.autoUpdate = false; let moonDirty = true;
+  // The number of lights never changes while playing: a changed count makes the graphics card rebuild every shader, which
+  // freezes the game for a moment. So a light that is off stays in the scene at brightness 0, and the house's lamps share
+  // four lights that sit at the four lamps nearest the camera, fading as it moves from room to room.
+  const lamps = []; for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 50, 2); scene.add(l); lamps.push({ l, at: -1, k: 0 }); }
+  const near = [];
+  function lampTick(dt) {
+    const L = G.house ? G.house.lamps : []; if (!L.length) return; near.length = 0;
+    for (let i = 0; i < L.length; i++) near.push([(L[i][0] - cam.position.x) ** 2 + ((L[i][1] - cam.position.y) * 3) ** 2 + (L[i][2] - cam.position.z) ** 2, i]);
+    near.sort((a, b) => a[0] - b[0]); near.length = Math.min(near.length, lamps.length);
+    const wanted = i => near.some(n => n[1] === i);
+    for (const s of lamps) s.k = Math.max(0, Math.min(1, s.k + (wanted(s.at) ? dt : -dt) * 2.5));
+    for (const [, i] of near) if (!lamps.some(s => s.at === i)) { const s = lamps.find(s => s.k === 0 && !wanted(s.at)); if (s) { s.at = i; s.l.position.set(L[i][0], L[i][1], L[i][2]); s.l.color.set(L[i][3]); s.l.distance = L[i][5]; } }
+    for (const s of lamps) s.l.intensity = s.at < 0 ? 0 : L[s.at][4] * 8 * s.k;
+  }
   G.onQuality = (level, L, shChanged) => {
-    moon.shadow.mapSize.set(L.map * 2, L.map * 2); if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; }
-    lamps.forEach((l, i) => { l.visible = level === 'low' ? i < 4 : true; });
-    if (G.torch) { G.torch.castShadow = L.sh; if (G.torch.shadow.map) { G.torch.shadow.map.dispose(); G.torch.shadow.map = null; } }
+    moon.shadow.mapSize.set(L.map * 2, L.map * 2); if (moon.shadow.map) { moon.shadow.map.dispose(); moon.shadow.map = null; } moonDirty = true;
+    if (G.torch) { G.torch.castShadow = L.sh; G.torch.shadow.needsUpdate = true; }
     if (shChanged) scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
   };
+  // draw one frame. When the moon's shadows are due, they are drawn first without the players in them
+  const hidden = [];
+  function draw() {
+    if (moonDirty) {
+      moonDirty = false; moon.shadow.needsUpdate = true; hidden.length = 0;
+      for (const P of G.players.values()) if (P.g.visible) { P.g.visible = false; hidden.push(P.g); }
+      renderer.render(scene, cam); for (const g of hidden) g.visible = true;
+    }
+    renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls;
+  }
 
   // ----- the house (built once, the same for everyone) -----
   G.build = () => {
     if (G.house) return;
-    G.house = buildHouse({ scene, physics, renderer });
-    for (const [x, y, z, c, inten, dist] of G.house.lamps) { const l = new THREE.PointLight(c, inten * 8, dist, 2); l.position.set(x, y, z); scene.add(l); lamps.push(l); }
-    G.onQuality(quality.level, quality.L(), true);
-    if (!TEST) libSky(renderer, scene, 'moonlit_golf', { background: true, intensity: 0.12 }).then(() => { scene.backgroundIntensity = 0.5; scene.backgroundBlurriness = 0; }).catch(e => console.warn('[game] sky', e));
+    const tick = slicer(8), prog = p => { G.progress = Math.max(G.progress, p); paintLoad(); };
+    G.loaded = false; G.progress = 0; G.loadLog = []; const log = n => G.loadLog.push([n, Math.round(performance.now())]); log('start');
+    G.house = buildHouse({ scene, physics, tick, onProgress: p => prog(p * 0.8) });
+    G.onQuality(quality.level, quality.L(), true); log('shell');
+    if (TEST) { G.loaded = true; G.house.ready = Promise.resolve(); return; }
+    // Everything the round will show is fetched, built and handed to the graphics card BEFORE the first frame is drawn:
+    // the sky (it lights every surface), the furniture, the textures and both kinds of player. Nothing is left to hitch later.
+    G.house.ready = (async () => {
+      const sky = libSky(renderer, scene, 'moonlit_golf', { background: true, intensity: 0.12 }).then(() => { scene.backgroundIntensity = 0.5; scene.backgroundBlurriness = 0; }).catch(e => console.warn('[game] sky', e));
+      const looks = Promise.all(['mixamo/boss.glb', ...TOYS.map(t => `kenney-mini-characters/${t}.glb`)].map(f => lib(f).catch(() => null)));
+      const furn = await G.house.furnished; log('furniture'); await sky; log('sky'); prog(0.84);
+      if (furn) scene.add(furn);
+      // textures: wait for the pictures, then send them to the card one at a time
+      const texs = new Set(); scene.traverse(o => { const m = o.material; if (m && !Array.isArray(m)) for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) texs.add(m[k]); });
+      const t0 = performance.now(), got = t => t.image && (t.image.complete !== false) && (t.image.width || t.image.data);
+      while ([...texs].some(t => !got(t)) && performance.now() - t0 < 15000) await new Promise(r => setTimeout(r, 50));
+      for (const t of texs) { if (got(t)) renderer.initTexture(t); await tick(); }
+      log('textures'); prog(0.9);
+      G.warm = new THREE.Group(); for (const o of await looks) if (o) G.warm.add(o); // kept (never drawn) so their shaders stay ready
+      await renderer.compileAsync(scene, cam); log('shaders'); prog(0.96);
+      await renderer.compileAsync(G.warm, cam, scene); log('players');
+      // one drawing behind the bar: it sends every shape to the card and draws the moon's shadows, so the first frame the
+      // player sees is an ordinary one
+      const frame = () => new Promise(r => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
+      cam.position.set(26, 105, 150); cam.lookAt(20, 12, 0); cam.updateMatrixWorld(); scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+      draw(); scene.traverse(o => { if (o.isMesh) o.frustumCulled = true; }); log('drawn'); await frame(); G.loaded = true; prog(1);
+    })().catch(e => { console.warn('[game] load', e); G.loaded = true; paintLoad(); });
   };
+  // the loading bar: shown until the house is ready to draw
+  let loadEl = null;
+  function paintLoad() {
+    if (!loadEl) { loadEl = document.createElement('div'); loadEl.id = 'ax-load'; loadEl.innerHTML = '<p>Building the house</p><div><i></i></div>'; document.body.appendChild(loadEl); }
+    loadEl.classList.toggle('hide', !!G.loaded || !G.running); document.body.classList.toggle('ax-loading', !G.loaded && G.running); loadEl.querySelector('i').style.transform = `scaleX(${G.progress})`; paintPick();
+  }
 
   // ----- a toy's own faint glow, so the dark corners and tunnels are never pitch black (only on your own screen) -----
-  G.glow = new THREE.PointLight(0xffe6c0, 1.2, 7, 2); scene.add(G.glow);
+  G.glow = new THREE.PointLight(0xffe6c0, 0, 7, 2); scene.add(G.glow);
 
   // ----- ALEX's flashlight: everyone sees its beam -----
-  G.torch = new THREE.SpotLight(0xfff1d6, 2600, 220, 0.42, 0.45, 2); G.torch.shadow.mapSize.set(512, 512); G.torch.shadow.camera.near = 1; G.torch.shadow.bias = -0.0006;
-  G.torchTarget = new THREE.Object3D(); scene.add(G.torch, G.torchTarget); G.torch.target = G.torchTarget; G.torch.visible = false;
+  G.torch = new THREE.SpotLight(0xfff1d6, 0, 220, 0.42, 0.45, 2); G.torch.shadow.mapSize.set(512, 512); G.torch.shadow.camera.near = 1; G.torch.shadow.bias = -0.0006;
+  G.torchTarget = new THREE.Object3D(); scene.add(G.torch, G.torchTarget); G.torch.target = G.torchTarget; G.torchOn = false; G.torch.shadow.autoUpdate = false; G.torch.shadow.needsUpdate = true;
 
   // ----- players -----
   function tag(name, color, big) {
@@ -76,14 +130,14 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (TEST) return;
     const seat = Math.max(0, [...net.players.keys()].indexOf(P.id)), want = role;
     const load = role === 'alex' ? lib('mixamo/boss.glb') : lib(`kenney-mini-characters/${TOYS[seat % TOYS.length]}.glb`);
-    load.then(obj => {
-      if (P.role !== want || P.look !== look || !G.players.has(P.id)) return;
-      fitHeight(obj, role === 'alex' ? S.h + 0.6 : S.h); if (role === 'toy') obj.rotation.y = Math.PI; // Kenney faces +Z, our forward is -Z
-      else obj.rotation.y = Math.PI; // Mixamo faces +Z too
-      look.add(obj); cap.visible = false; P.anim = animator(obj); P.anim.play(role === 'alex' ? 'Idle' : 'idle');
+    load.then(async obj => {
+      const stale = () => P.role !== want || P.look !== look || !G.players.has(P.id); if (stale()) return;
+      fitHeight(obj, role === 'alex' ? S.h + 0.6 : S.h); obj.rotation.y = Math.PI; // Kenney and Mixamo face +Z, our forward is -Z
       // tint the toy's colormap a touch toward the player's color, so friends tell each other apart
       if (role === 'toy') obj.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.lerp(new THREE.Color(p.color), 0.35); } });
-    }, e => console.warn('[game] model', e));
+      await renderer.compileAsync(obj, cam, scene); if (stale()) return; // shaders first, so walking in never hitches anyone's screen
+      look.add(obj); cap.visible = false; P.anim = animator(obj); P.anim.play(role === 'alex' ? 'Idle' : 'idle');
+    }).catch(e => console.warn('[game] model', e));
   }
   function addPlayer(p) {
     const g = new THREE.Group(); scene.add(g);
@@ -107,7 +161,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     G.me.ctl.enableSnapToGround(role === 'alex' ? 2.2 : 0.3);
     G.mv = createMover({ body: G.me, S, gravity: physics.gravity, nets: role === 'toy' ? () => (G.house ? G.house.nets : []) : null });
     const tp = G.me.teleport; G.me.teleport = (x, y, z) => { tp(x, y, z); G.mv.teleported(); };
-    G.yaw = yaw; G.pitch = 0; G.climbing = false;
+    G.yaw = yaw; G.pitch = 0; G.climbing = false; G.eyeH = S.eye; G.footY = pos[1]; G.dip = 0; G.kick = 0;
     cam.near = S.near; cam.updateProjectionMatrix();
     const mine = G.players.get(net.myId); if (mine && mine.role !== role) { mine.role = role; dress(mine); }
     G.onHints && G.onHints();
@@ -132,7 +186,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       <p class="ax-credits">Models by Kenney, Zsky (CC BY 4.0) and Mixamo. Skies and textures by Poly Haven.</p></div>`;
     document.body.appendChild(pick);
     pick.querySelector('#ax-alex').onclick = () => net.send({ t: G.roles.alex === net.myId ? 'unclaim' : 'claim' });
-    pick.querySelector('#ax-begin').onclick = () => net.host && G.begin();
+    pick.querySelector('#ax-begin').onclick = () => net.host && G.loaded && G.begin();
     input.menu(pick); paintPick();
   }
   function paintPick() {
@@ -140,12 +194,12 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     pick.querySelector('#ax-list').innerHTML = [...net.players.values()].map(p => `<li><i style="background:${hex(p.color)}"></i>${esc(p.name)}<b>${G.roles.alex === p.id ? 'ALEX' : 'Toy'}</b></li>`).join('');
     const mine = G.roles.alex === net.myId, taken = G.roles.alex && !mine, b = pick.querySelector('#ax-alex');
     b.textContent = mine ? 'Be a toy instead' : taken ? 'ALEX is taken' : 'Be ALEX'; b.disabled = !!taken;
-    pick.querySelector('#ax-begin').classList.toggle('hide', !net.host);
-    pick.querySelector('#ax-wait').textContent = net.host ? (G.roles.alex ? '' : 'Nobody is ALEX yet: you can still begin and explore the house.') : 'Waiting for the host to begin.';
+    const begin = pick.querySelector('#ax-begin'); begin.classList.toggle('hide', !net.host); begin.disabled = !G.loaded;
+    pick.querySelector('#ax-wait').textContent = !G.loaded ? 'Building the house…' : net.host ? (G.roles.alex ? '' : 'Nobody is ALEX yet: you can still begin and explore the house.') : 'Waiting for the host to begin.';
   }
   const hidePick = () => { if (!pick) return; pick.remove(); pick = null; input.menu(null); };
   G.claimAlex = () => net.send({ t: 'claim' }); // for the tests
-  G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; G.groups = GROUPS;
+  G.scene = scene; G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; G.groups = GROUPS;
   // one storey seen from straight above, as a PNG data URL (tests/plan.mjs): east is right, north is down
   G.planView = (y0, y1, [x0, x1, z0, z1] = [-72, 124, -52, 52], k = 8) => {
     const c = new THREE.OrthographicCamera(-(x1 - x0) / 2, (x1 - x0) / 2, (z1 - z0) / 2, -(z1 - z0) / 2, 0.05, y1 - y0);
@@ -197,13 +251,13 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   // ----- start: build the house, then pick roles -----
   G.start = ({ seed }) => {
     G.seed = seed; for (const p of net.players.values()) name(p.id);
-    G.build(); syncRoster(); G.running = true; document.body.classList.add('nk-ingame');
+    G.running = true; G.build(); syncRoster(); document.body.classList.add('nk-ingame');
     if (!TEST) { libSound('step', 'kenney-impact/footstep_carpet_000.ogg').catch(() => { }); libSound('stomp', 'kenney-impact/impactWood_heavy_000.ogg').catch(() => { }); libSound('creak', 'kenney-rpg/creak1.ogg').catch(() => { }); }
     if (G.phase === 'play') return;
     // a spectator view of the house while everyone picks
     cam.position.set(-40, 60, -120); cam.lookAt(0, 10, 0);
     showPick();
-    if (QS.has('autobegin') && net.host) setTimeout(() => G.begin(), 300);
+    if (QS.has('autobegin') && net.host) G.house.ready.then(() => setTimeout(() => G.begin(), 300));
   };
 
   // ----- helpers -----
@@ -216,10 +270,11 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   // ----- every frame -----
   G.frame = dt => {
     if (!G.running) return;
+    if (!G.loaded) return; // the loading bar is up: nothing is drawn or moved until the house is whole
     G.t += dt;
     if (G.phase !== 'play' || !G.me) {
-      const a = G.t * 0.05; cam.position.set(Math.sin(a) * 190, 90, Math.cos(a) * 190 + 20); cam.lookAt(0, 10, 10);
-      drawOthers(dt); renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls; return;
+      const a = G.t * 0.05 + 2.4; cam.position.set(26 + Math.sin(a) * 150, 105, Math.cos(a) * 130); cam.lookAt(20, 12, 0); // inside the ring of neighbours' houses
+      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); draw(); return;
     }
     const S = SIZE[G.role], toy = G.role === 'toy';
     // look
@@ -237,18 +292,26 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (f.y < -60) { spawn(G.role); return; } // fell out of the house
     // landing: ALEX shakes the floor
     if (G.mv.landed < -12 && !toy) { sfx('stomp', 0.7); input.rumble(0.8, 0.5, 200); G.shake = 0.6; }
+    if (G.mv.landed < -4) G.dip = Math.min(toy ? 0.14 : 1.4, -G.mv.landed * (toy ? 0.011 : 0.05)); // knees give a little
     G.mv.landed = 0;
     // footsteps
     const sp = Math.hypot(G.mv.vx, G.mv.vz); if (G.me.grounded && sp > 0.5) { G.bob += dt * sp * (toy ? 2.2 : 0.55); if (G.bob > Math.PI * 2) { G.bob -= Math.PI * 2; sfx(toy ? 'step' : 'stomp', toy ? 0.12 : 0.35, toy ? 1.6 : 0.8); if (!toy) { input.rumble(0.3, 0.2, 80); G.shake = Math.max(G.shake || 0, 0.15); } } }
     // camera: my eyes
-    const eye = G.crouch ? S.crouchEye : S.eye, bobY = G.me.grounded ? Math.sin(G.bob * 2) * (toy ? 0.02 : 0.25) * Math.min(1, sp / S.walk) : 0;
-    cam.position.set(f.x, f.y + eye + bobY, f.z);
+    // The eyes glide: crouching eases down, a step or a stair lifts them smoothly instead of with a jolt, a landing dips them,
+    // and running opens the view a touch.
+    const ease = r => 1 - Math.exp(-dt * r), bobY = G.me.grounded ? Math.sin(G.bob * 2) * (toy ? 0.02 : 0.25) * Math.min(1, sp / S.walk) : 0;
+    G.eyeH += ((G.crouch ? S.crouchEye : S.eye) - G.eyeH) * ease(12);
+    const dy = f.y - G.footY; G.footY = G.me.grounded && !G.climbing && Math.abs(dy) < S.step * 1.6 ? G.footY + dy * ease(toy ? 22 : 14) : f.y;
+    G.dip -= G.dip * ease(8);
+    cam.position.set(f.x, G.footY + G.eyeH + bobY - G.dip, f.z);
+    G.kick += ((input.down('sprint') && !G.crouch && sp > S.walk * 1.1 ? 5 : 0) - G.kick) * ease(6);
+    const fov = (G.fov || 75) + G.kick; if (Math.abs(cam.fov - fov) > 0.02) { cam.fov = fov; cam.updateProjectionMatrix(); }
     cam.rotation.set(G.pitch, G.yaw, 0, 'YXZ');
-    G.glow.visible = toy; if (toy) G.glow.position.set(f.x, f.y + 1.4, f.z);
+    if (toy) G.glow.position.set(f.x, f.y + 1.4, f.z);
     if (G.shake > 0 && G.shakeOn) { const k = toy ? 0.04 : 0.4; cam.position.x += (Math.random() - 0.5) * G.shake * k; cam.position.y += (Math.random() - 0.5) * G.shake * k; } G.shake = Math.max(0, (G.shake || 0) - dt * 2);
     // HUD: where am I, and the prompt for what I can do
     const r = roomAt(f.x, f.y + 0.5, f.z), label = r ? `${r[0]} · ${r[1]}` : '';
-    if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; }
+    if (label !== lastRoom) { lastRoom = label; roomEl.innerHTML = `<b>${G.role === 'alex' ? 'ALEX' : 'TOY'}</b> ${esc(label)}`; roomEl.classList.remove('pop'); void roomEl.offsetWidth; roomEl.classList.add('pop'); }
     hud.prompt(!toy ? null : G.climbing ? 'crouch' : G.mv.onNet ? 'jump' : null, G.climbing ? 'Slide down' : 'Hold to climb');
     const marks = []; if (toy) for (const P of G.players.values()) if (P.id !== net.myId && P.role === 'toy') { const p = net.players.get(P.id); marks.push({ yaw: Math.atan2(-(P.g.position.x - f.x), -(P.g.position.z - f.z)), color: p ? p.color : 0xffffff }); }
     hud.compass(G.yaw, marks);
@@ -265,11 +328,21 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     drawOthers(dt);
     // ALEX's flashlight: from his eyes where he looks (mine if I'm ALEX, else from his body)
     const alexP = G.roles.alex && G.players.get(G.roles.alex);
-    if (G.role === 'alex') { G.torch.visible = G.light; G.torch.position.copy(cam.position).add(new THREE.Vector3(1.2, -1.5, 0).applyEuler(cam.rotation)); G.torchTarget.position.copy(cam.position).add(new THREE.Vector3(0, 0, -20).applyEuler(cam.rotation)); }
-    else if (alexP && alexP.s) { const s = alexP.s, e = new THREE.Euler(s.pitch, s.yaw, 0, 'YXZ'), head = new THREE.Vector3(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); G.torch.visible = alexP.light; G.torch.position.copy(head).add(new THREE.Vector3(1.2, -1.5, -1).applyEuler(e)); G.torchTarget.position.copy(head).add(new THREE.Vector3(0, 0, -20).applyEuler(e)); }
-    else G.torch.visible = false;
-    renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls;
+    let torch = false;
+    if (G.role === 'alex') { torch = G.light; G.torch.position.copy(cam.position).add(V1.set(1.2, -1.5, 0).applyEuler(cam.rotation)); G.torchTarget.position.copy(cam.position).add(V1.set(0, 0, -20).applyEuler(cam.rotation)); }
+    else if (alexP && alexP.s) { const s = alexP.s; E1.set(s.pitch, s.yaw, 0, 'YXZ'); V2.set(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); torch = alexP.light; G.torch.position.copy(V2).add(V1.set(1.2, -1.5, -1).applyEuler(E1)); G.torchTarget.position.copy(V2).add(V1.set(0, 0, -20).applyEuler(E1)); }
+    lampTick(dt); lightsTo(torch, toy, dt); draw();
   };
+  // the flashlight and a toy's glow fade on and off (they are never taken out of the scene: see the lamps above)
+  const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), E1 = new THREE.Euler();
+  function lightsTo(torch, glow, dt) {
+    const k = Math.min(1, dt * 14); G.torchOn = torch;
+    G.torch.intensity += ((torch ? 2600 : 0) - G.torch.intensity) * k; if (!torch && G.torch.intensity < 1) G.torch.intensity = 0;
+    G.torch.shadow.autoUpdate = G.torch.intensity > 0; // no beam, no shadow pass
+    G.glow.intensity += ((glow ? 1.2 : 0) - G.glow.intensity) * k;
+  }
+  // true while a round is being played and drawn: the only time the frame rate says anything about this device
+  G.steady = () => !!(G.loaded && G.phase === 'play' && G.me && !document.hidden);
 
   // the others, where they were 110 ms ago, with an animation picked from how they move
   function drawOthers(dt) {
@@ -288,7 +361,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   G.hints = () => G.role === 'alex'
     ? `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('crouch')} crouch · ${input.glyph('light')} flashlight · ${input.glyph('sprint')} run`
     : `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('jump')} jump, hold to climb · ${input.glyph('crouch')} sneak · ${input.glyph('sprint')} run`;
-  G.stop = () => { G.running = false; hidePick(); document.body.classList.remove('nk-ingame'); input.wantLock = false; input.showTouch(false); input.unlockPointer(); };
+  G.stop = () => { G.running = false; hidePick(); if (loadEl) paintLoad(); document.body.classList.remove('nk-ingame'); input.wantLock = false; input.showTouch(false); input.unlockPointer(); };
   G.onSettings = S => { G.fov = S.fov; cam.fov = S.fov; cam.updateProjectionMatrix(); G.shakeOn = S.shake; };
   G.resize = (w, h) => { cam.aspect = w / h; cam.updateProjectionMatrix(); };
   return G;

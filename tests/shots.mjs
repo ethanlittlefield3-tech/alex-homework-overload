@@ -17,7 +17,8 @@ await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&
 await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 });
 await page.click('#nk-start', { force: true });
 await page.waitForFunction(() => KIT.game.running, null, { timeout: 60000 });
-await page.waitForTimeout(1500); await page.screenshot({ path: `${OUT}/0-pick.png` });
+await page.waitForTimeout(700); await page.screenshot({ path: `${OUT}/0-loading.png` });
+await page.evaluate(() => KIT.game.house.ready); await page.waitForTimeout(2500); await page.screenshot({ path: `${OUT}/0-pick.png` });
 if (role === 'alex') { await page.evaluate(() => KIT.game.claimAlex()); await page.waitForTimeout(500); }
 await page.evaluate(() => KIT.game.begin());
 await page.waitForFunction(() => KIT.game.me, null, { timeout: 30000 });

@@ -112,7 +112,7 @@ try {
     const res = await alex.evaluate(async extra => {
       const P = KIT.physics, W = P.world, S = KIT.game.sizes.alex, R = S.r + extra;
       const C = P.character({ pos: [0, 100, 0], radius: R, height: S.h, step: S.step, slope: 50, groups: KIT.game.groups.alex }); C.ctl.enableSnapToGround(2.2);
-      KIT.game.me.body.setTranslation({ x: 0, y: -500, z: 0 }, true);
+      KIT.game.me.body.setTranslation({ x: 0, y: -500, z: 0 }, true); W.step(); // the walls and furniture count for the probe only once the world has taken a step
       const put = (x, y, z) => { C.body.setTranslation({ x, y: y + S.h / 2, z }, true); W.propagateModifiedBodyPositionsToColliders(); };
       const stepMove = (vx, vz, dt) => { if (C.grounded) C.vy = -1; else C.vy += P.gravity * dt; C.ctl.computeColliderMovement(C.col, { x: vx * dt, y: C.vy * dt, z: vz * dt }); const m = C.ctl.computedMovement(), t = C.body.translation(); C.grounded = C.ctl.computedGrounded(); if (C.grounded) C.vy = 0; C.body.setTranslation({ x: t.x + m.x, y: t.y + m.y, z: t.z + m.z }, true); W.propagateModifiedBodyPositionsToColliders(); };
       const settle = () => { for (let i = 0; i < 12; i++) stepMove(0, 0, 1 / 30); return C.grounded; };
