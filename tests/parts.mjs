@@ -130,8 +130,8 @@ try {
   const built = await Promise.all(all.map(p => waitFor(p, () => KIT.game.parts.builtN() >= 2 && KIT.game.parts.built.filter(Boolean).filter(m => m.visible).length >= 2, null, 60000)));
   await a.keyboard.up('KeyE');
   const heardBuild = await waitFor(alex, n => KIT.game.hunt.seen > n, seen1, 15000);
-  const clock = await kit(a, () => document.getElementById('ax-round').textContent);
-  ok('Toys hold the build button at the pad: each part goes onto the chopper on every screen, and ALEX hears the building', buildSays && built.every(Boolean) && heardBuild && /2\/8/.test(clock), `says ${buildSays}, built ${built.map(Number).join('')}, heard ${heardBuild}, "${clock}"`);
+  const clockOk = await waitFor(a, () => /2\/8/.test(document.getElementById('ax-round').textContent), null, 15000), clock = await kit(a, () => document.getElementById('ax-round').textContent); // the clock line redraws once a second
+  ok('Toys hold the build button at the pad: each part goes onto the chopper on every screen, and ALEX hears the building', buildSays && built.every(Boolean) && heardBuild && clockOk, `says ${buildSays}, built ${built.map(Number).join('')}, heard ${heardBuild}, "${clock}"`);
 
   // ---- the chopper whole: the toys are told to hitch up (the haul itself is tests/haul.mjs) ----
   await kit(alex, () => { KIT.game.parts.st.it.forEach((x, i) => { if (i < 8) { x.s = 'built'; x.by = []; } }); KIT.game.parts.push(); });
