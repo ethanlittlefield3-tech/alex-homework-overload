@@ -12,7 +12,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 let pass = 0, fail = 0; const ok = (name, cond, extra = '') => { cond ? pass++ : fail++; console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${extra ? '  (' + extra + ')' : ''}`); };
 const errors = [];
 async function open(role, code) {
-  const page = await (await browser.newContext({ viewport: { width: 640, height: 400 } })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 320, height: 200 } })).newPage(); // a small picture: software drawing on a CI machine is the slow part
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem('nk-quality', 'low'));
   await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&net=local&turn=off&autohost=1&name=${role}&code=${code}`);
