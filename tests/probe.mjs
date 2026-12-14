@@ -13,7 +13,7 @@ await new Promise(r => setTimeout(r, 800));
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const page = await (await browser.newContext({ viewport: { width: 640, height: 400 } })).newPage();
 page.on('pageerror', e => console.log('[pageerror]', e.message));
-await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&autohost=1&name=Probe&code=PROBE`);
+await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&autohost=1&name=Probe&code=PROBE`);
 await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 });
 await page.click('#nk-start', { force: true });
 await page.waitForFunction(() => KIT.game.running, null, { timeout: 60000 });

@@ -8,7 +8,7 @@ import { serve } from '../tools/serve.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const PORT = 8093, CODE = 'HUNTQ', SLOW = Math.max(1, +process.env.TEST_SLOW || 1);
-const BASE = `http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off`;
+const BASE = `http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off`;
 const VIEW = (process.env.TEST_VIEW || '').split('x').map(Number); // TEST_VIEW=960x540 draws bigger pictures: a way to try this at a slow machine's frame rate
 mkdirSync('tests/out', { recursive: true });
 const peer = spawn(process.execPath, ['tools/peerserver.cjs'], { stdio: 'ignore' }); const http = serve('dist', PORT);
@@ -139,9 +139,26 @@ try {
   await alex.screenshot({ path: 'tests/out/hunt-results.png' });
   await alex.waitForTimeout(1200 * SLOW); await alex.click('#nk-results [data-v="again"]', { force: true });
   const back = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'pick' && !!document.getElementById('ax-pick') && !document.getElementById('nk-results') && Object.keys(KIT.game.hunt.st).length === 0, null, 15000)));
+  await kit(alex, () => { KIT.game.hunt.rules.head = 8; }); // this round starts the way a real one does: ALEX stuck at his desk for a while
   await alex.click('#ax-begin', { force: true });
-  const again = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && KIT.game.hunt.mode() === 'play', null, 20000)));
+  const again = await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'play' && !!KIT.game.me && KIT.game.hunt.mine().s === 'free', null, 20000)));
   ok('Play again takes everyone back to the pick, and the next round starts with every toy free', back.every(Boolean) && again.every(Boolean), back.map(Number).join('') + ' ' + again.map(Number).join(''));
+
+  // ---- round two starts with ALEX's rant ----
+  const ranting = await waitFor(alex, () => KIT.game.hunt.stalled(), null, 10000), told = await waitFor(b, () => KIT.game.hunt.headEnd > performance.now(), null, 10000);
+  const hz = await kit(alex, () => KIT.game.me.feet()); await alex.keyboard.down('KeyW'); await frames(alex, 4); const hz1 = await kit(alex, () => [KIT.game.me.feet(), KIT.game.hunt.stalled()]); await alex.keyboard.up('KeyW');
+  const bz = await kit(b, () => KIT.game.me.feet()); await b.keyboard.down('KeyS'); const toyMoves = await waitFor(b, o => { const f = KIT.game.me.feet(); return Math.hypot(f.x - o.x, f.z - o.z) > 0.2; }, bz, 15000); await b.keyboard.up('KeyS');
+  const calm = await waitFor(alex, () => !KIT.game.hunt.stalled(), null, 40000); await kit(alex, () => { KIT.game.hunt.rules.head = 0; });
+  ok('A round starts with ALEX too angry to move for a while, and the toys already moving', ranting && told && (!hz1[1] || Math.hypot(hz1[0].x - hz.x, hz1[0].z - hz.z) < 0.3) && toyMoves && calm, `ranting ${ranting}, toys told ${told}, toy moves ${toyMoves}, over ${calm}`);
+
+  // ALEX's sprint: a burst faster than his run, then the bar has to fill again
+  await kit(alex, () => { KIT.game.hunt.rules.sprintCd = 2; }); await put(alex, [0, 0.2, -30]);
+  await alex.keyboard.down('ShiftLeft'); await alex.keyboard.down('KeyW');
+  const dashed = await waitFor(alex, () => KIT.game.speedNow > KIT.game.sizes.alex.run + 1, null, 20000);
+  const spent = await waitFor(alex, () => KIT.game.hunt.dashLock, null, 40000), after = await kit(alex, () => KIT.game.speedNow);
+  await alex.keyboard.up('KeyW'); await alex.keyboard.up('ShiftLeft');
+  const refilled = await waitFor(alex, () => KIT.game.hunt.dashBar >= 1 && !KIT.game.hunt.dashLock, null, 40000); await kit(alex, () => { KIT.game.hunt.rules.sprintCd = 8; });
+  ok('ALEX sprints in short bursts: faster than his run until the bar runs dry, then it fills again', dashed && spent && after <= await kit(alex, () => KIT.game.sizes.alex.run) && refilled, `burst ${dashed}, ran dry ${spent} (then ${after}), filled ${refilled}`);
 
   // ---- round two: the tricks (cups, alarms, the fuse box, pepper, mousetraps) ----
   const T = k => kit(alex, k => { const T = KIT.game.tricks, i = T.spots.findIndex(s => s[0] === k); return [i, ...T.pos[i]]; }, k);

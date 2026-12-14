@@ -105,7 +105,7 @@ export function createTricks({ G, scene, cam, physics, net, input, hud, hunt }) 
   }
   T.onMsg = (from, m) => { // only the host gets here
     if (m.t !== 'trick' && m.t !== 'trickuse') return;
-    const a = hunt.posOf(from); if (!a || from === A() || hunt.of(from).s !== 'free' || G.phase !== 'play') return;
+    const a = hunt.posIn(from, m); if (!a || from === A() || hunt.of(from).s !== 'free' || G.phase !== 'play') return;
     if (m.t === 'trick') {
       const i = m.i | 0, sp = SPOTS[i], x = T.st[i], p = T.pos[i]; if (!sp || !x) return;
       const where = sp[0] === 'trap' && x.s >= 2 ? x : { x: p[0], y: p[1], z: p[2] };
@@ -129,7 +129,7 @@ export function createTricks({ G, scene, cam, physics, net, input, hud, hunt }) 
   function hostTick(dt) {
     if (!T.sent && G.loaded && G.phase === 'play' && G.me) { T.sent = true; settle(); push(); }
     let changed = false; const al = A() && hunt.posOf(A()), t = now();
-    T.noiseT -= dt; const ping = T.noiseT <= 0; if (ping) T.noiseT = 0.9;
+    const ping = t >= T.noiseT; if (ping) T.noiseT = t + 900; // a ringing alarm tells ALEX where it is every 0.9 s of wall time, like the alarm itself
     T.st.forEach((x, i) => {
       const kind = SPOTS[i][0], p = T.pos[i];
       if (x.s === 1 && x.by && (!net.players.has(x.by) || hunt.of(x.by).s !== 'free')) { x.s = 0; delete x.by; changed = true; } // dropped: back where it was
@@ -179,11 +179,11 @@ export function createTricks({ G, scene, cam, physics, net, input, hud, hunt }) 
       const ok = k === 'cup' ? x.s === 0 : k === 'pepper' || k === 'trap' ? x.s === 0 && mine < 0 : !(x.ready > t);
       const d = Math.hypot(f.x - px, f.z - pz); if (ok && d < bd && Math.abs(f.y - py) < 2.6) { bd = d; best = i; }
     });
-    if (best >= 0) { T.prompt = 'grab'; T.text = WORDS[SPOTS[best][0]]; if (input.pressed('grab')) net.send({ t: 'trick', i: best }); return; }
+    if (best >= 0) { T.prompt = 'grab'; T.text = WORDS[SPOTS[best][0]]; if (input.pressed('grab')) net.send({ t: 'trick', i: best, ...hunt.here() }); return; }
     if (mine < 0) return;
-    if (kind === 'trap') { if (G.me.grounded && !G.climbing) { T.prompt = 'grab'; T.text = 'Set the mousetrap here'; if (input.pressed('grab')) net.send({ t: 'trickuse' }); } return; }
+    if (kind === 'trap') { if (G.me.grounded && !G.climbing) { T.prompt = 'grab'; T.text = 'Set the mousetrap here'; if (input.pressed('grab')) net.send({ t: 'trickuse', ...hunt.here() }); } return; }
     const AP = A() && G.players.get(A()), a = AP && AP.s;
-    if (a && Math.hypot(f.x - a.x, f.z - a.z) < TRICK.pepperR && f.y > a.y - 3 && f.y < a.y + 24) { T.prompt = 'grab'; T.text = 'Throw the pepper at ALEX'; if (input.pressed('grab')) net.send({ t: 'trickuse' }); }
+    if (a && Math.hypot(f.x - a.x, f.z - a.z) < TRICK.pepperR && f.y > a.y - 3 && f.y < a.y + 24) { T.prompt = 'grab'; T.text = 'Throw the pepper at ALEX'; if (input.pressed('grab')) net.send({ t: 'trickuse', ...hunt.here() }); }
   };
   // ---------- every frame, for everything on screen ----------
   T.after = dt => {

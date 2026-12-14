@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 let playwright; try { playwright = require('playwright'); } catch { playwright = await import('playwright'); }
 const { chromium, devices } = playwright;
 
-const PORT = 8099, BASE = `http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&test=1`, CODE = 'TESTQ';
+const PORT = 8099, BASE = `http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off&test=1`, CODE = 'TESTQ';
 mkdirSync('tests/out', { recursive: true });
 const peer = spawn(process.execPath, ['tools/peerserver.cjs'], { stdio: 'ignore' });
 const http = serve('dist', PORT);

@@ -18,7 +18,7 @@ await page.addInitScript(quality => {
   window.__mark = n => __perf.marks.push([n, Math.round(performance.now())]);
   localStorage.setItem('nk-quality', quality);
 }, process.env.Q || 'med'); // Q=low|med|high
-await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&net=local&turn=off&autohost=1&name=Perf&code=PERFS`);
+await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&net=local&turn=off&autohost=1&name=Perf&code=PERFS`);
 await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 });
 await page.evaluate(() => __mark('lobby')); await page.click('#nk-start', { force: true });
 await page.waitForFunction(() => KIT.game.running, null, { timeout: 120000 });

@@ -6,7 +6,7 @@ import { serve } from '../tools/serve.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const PORT = 8092, CODE = 'SHOTQ', Q = process.env.Q || 'med';
-const BASE = `http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off`;
+const BASE = `http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&peerhost=127.0.0.1&peerport=9000&turn=off`;
 mkdirSync('tests/out', { recursive: true });
 const peer = spawn(process.execPath, ['tools/peerserver.cjs'], { stdio: 'ignore' }); const http = serve('dist', PORT);
 await new Promise(r => setTimeout(r, 800));

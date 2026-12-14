@@ -14,6 +14,7 @@ import { ROOMS } from './house.js';
 // the jar stands in the middle of the kitchen island (its top is 0.42 x 19.4 high)
 export const JAR = { x: 36, y: 8.15, z: 24, r: 1.7, h: 3.2 };
 export const RULES = {
+  head: 20,         // seconds ALEX rants at his desk, unable to move, while the toys get out of the chest (?head=0 in the address: none)
   reach: 10,        // how far from his feet ALEX can grab, units (1 m)
   hold: 30,         // seconds ALEX has to get a toy to the jar before it wriggles free
   jarReach: 14,     // how near the jar he has to stand
@@ -21,9 +22,11 @@ export const RULES = {
   freeze: 8, refill: 14, // seconds a full freeze bar lasts, and takes to come back
   stompR: 16, stompCd: 7, stun: 1.7,
   yellCd: 30, grabCd: 0.9, spotCd: 2.5, mark: 3.5,
+  sprint: 3, sprintCd: 8, sprintX: 2.5, // ALEX's burst: seconds it lasts, seconds to recharge from empty, and its speed as times a toy's run
   decoys: 22,
   hear: [0, 60, 110, 2000], // how far ALEX hears a quiet noise, a loud one, and a smash or an alarm (the whole house)
 };
+{ const q = new URLSearchParams(location.search); if (q.has('head')) RULES.head = Math.max(0, +q.get('head') || 0); }
 const SEE = 0xffff0002; // a ray that walls and furniture stop, but no player's body and none of ALEX's own plain boxes
 const FREE = { s: 'free', k: 0 };
 const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -49,7 +52,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   const see = (o, d, max) => world.castRay(new RAPIER.Ray(o, d), Math.max(0.1, max), true, undefined, SEE, G.me ? G.me.col : undefined);
   H.of = of; H.rules = RULES; H.jar = JAR; H.aim = () => aim(); H.mine = my; // (aim and mine are for the tests)
   // for the tricks (src/tricks.js): who and where, a noise ALEX hears from anywhere, a fist that opens, and ALEX stuck for a while
-  H.alexId = alexId; H.name = name; H.heldId = heldId; H.stallEnd = 0; H.stalled = () => performance.now() < H.stallEnd;
+  H.alexId = alexId; H.name = name; H.heldId = heldId; H.stallEnd = 0; H.headEnd = 0; H.stalled = () => performance.now() < H.stallEnd || (G.role === 'alex' && performance.now() < H.headEnd);
   H.boom = (x, y, z) => { const A = alexId(); if (net.host && A) net.sendTo(A, { t: 'fx', k: 'noise', x, y, z, l: 3 }); };
   H.release = id => { if (!net.host || of(id).s !== 'held') return; H.st[id] = { s: 'free', k: H.st[id].k }; cast({ k: 'slip', id }); push(); };
 
@@ -81,7 +84,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     H.banner = document.createElement('div'); H.banner.id = 'ax-banner'; H.banner.innerHTML = '<h2></h2><p></p>'; document.body.appendChild(H.banner);
     H.black = document.createElement('div'); H.black.id = 'ax-black'; document.body.appendChild(H.black);
     H.note = document.createElement('div'); H.note.id = 'ax-note'; document.body.appendChild(H.note); // a quiet line that stays while it is true
-    H.bars = { freeze: hud.bar('freeze', { label: 'Freeze', color: '#7fd4ff', warn: 0.2 }), noise: hud.bar('noise', { label: 'Noise', color: '#ffd23f', warn: 0.3, high: true }), stomp: hud.bar('stomp', { label: 'Stomp', color: '#ff8a4c', warn: 0 }), yell: hud.bar('yell', { label: 'Yell', color: '#ff5a5a', warn: 0 }) };
+    H.bars = { freeze: hud.bar('freeze', { label: 'Freeze', color: '#7fd4ff', warn: 0.2 }), noise: hud.bar('noise', { label: 'Noise', color: '#ffd23f', warn: 0.3, high: true }), stomp: hud.bar('stomp', { label: 'Stomp', color: '#ff8a4c', warn: 0 }), yell: hud.bar('yell', { label: 'Yell', color: '#ff5a5a', warn: 0 }), sprint: hud.bar('sprint', { label: 'Sprint', color: '#9dff6a', warn: 0.2 }) };
   };
   function canvasTex(draw) { const c = document.createElement('canvas'); c.width = c.height = 128; draw(c.getContext('2d')); return new THREE.CanvasTexture(c); }
   let bannerT = 0;
@@ -90,9 +93,16 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
 
   // ---------- the host's side ----------
   const holdLeft = () => Math.max(0, Math.ceil((H.holdEnd - performance.now()) / 1000));
-  const push = () => net.broadcast({ t: 'hunt', st: H.st, hold: holdLeft() });
+  const headLeft = () => Math.max(0, (H.headEnd - performance.now()) / 1000);
+  const push = () => net.broadcast({ t: 'hunt', st: H.st, hold: holdLeft(), head: +headLeft().toFixed(1) });
+  // a round begins: ALEX is stuck ranting for a while
+  H.onBegin = () => { if (!net.host) return; H.headEnd = performance.now() + RULES.head * 1000; push(); };
   const cast = m => net.broadcast({ t: 'fx', ...m });
   const posOf = H.posOf = id => id === net.myId ? (G.me ? G.me.feet() : null) : (G.players.get(id) || {}).last || null;
+  // Where a player was when they pressed: their own message says so (players move themselves, so the host already trusts where they
+  // are), which beats the last position update when the two travel on different channels and the update comes in second.
+  const posIn = H.posIn = (from, m) => (Array.isArray(m.p) && m.p.length === 3 && m.p.every(Number.isFinite) ? { x: m.p[0], y: m.p[1], z: m.p[2] } : posOf(from));
+  H.here = () => { const f = G.me && G.me.feet(); return f ? { p: [+f.x.toFixed(2), +f.y.toFixed(2), +f.z.toFixed(2)] } : {}; };
   const flat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
   function check() {
     const toys = [...net.players.keys()].filter(id => id !== alexId());
@@ -103,29 +113,35 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       : { id: p.id, name: p.name, color: p.color, score: (H.resc[p.id] || 0), stats: { Role: 'Toy', Caught: of(p.id).k, Ended: of(p.id).s === 'eaten' ? 'eaten' : 'in the jar' } });
     setTimeout(() => net.broadcast({ t: 'over', rows }), 3200);
   }
+  // ALEX's sprint: holding run spends the bar for a burst of speed; once it runs dry it has to fill all the way before the next one
+  H.dashBar = 1; H.dashLock = false;
+  H.dash = (dt, want) => {
+    if (!want || H.dashLock) { H.dashBar = Math.min(1, H.dashBar + dt / RULES.sprintCd); if (H.dashBar >= 1) H.dashLock = false; return false; }
+    H.dashBar = Math.max(0, H.dashBar - dt / RULES.sprint); if (H.dashBar <= 0) H.dashLock = true; return true;
+  };
   H.onMsg = (from, m) => { // only the host gets here
     const A = alexId();
     if (m.t === 'grab' && from === A) {
-      cast({ k: 'act', a: 'Punch' });
+      cast({ k: 'act', a: m.low ? 'Grab' : 'Punch' }); // bends down for a toy at his feet, swipes at one higher up
       if (m.i != null) { cast({ k: 'decoy', i: m.i }); return; }
-      const s = of(m.id), a = posOf(from), b = posOf(m.id);
+      const s = of(m.id), a = posIn(from, m), b = posOf(m.id);
       if (!m.id || !G.players.has(m.id) || m.id === A || s.s !== 'free' || heldId() || !a || !b || flat(a, b) > RULES.reach + 7) return;
       if (s.k >= 1) { H.st[m.id] = { s: 'eaten', k: s.k + 1 }; cast({ k: 'eat', id: m.id }); }
       else { H.st[m.id] = { s: 'held', k: 1 }; H.holdEnd = performance.now() + RULES.hold * 1000; cast({ k: 'caught', id: m.id }); }
       push(); check();
     }
-    if (m.t === 'jar' && from === A) { const id = heldId(), a = posOf(from); if (!id || !a || flat(a, JAR) > RULES.jarReach + 4) return; H.st[id] = { s: 'jar', k: of(id).k }; cast({ k: 'jar', id }); push(); check(); }
+    if (m.t === 'jar' && from === A) { const id = heldId(), a = posIn(from, m); if (!id || !a || flat(a, JAR) > RULES.jarReach + 4) return; H.st[id] = { s: 'jar', k: of(id).k }; cast({ k: 'jar', id }); push(); check(); }
     if (m.t === 'rescue') {
-      const a = posOf(from), ids = Object.keys(H.st).filter(id => H.st[id].s === 'jar');
+      const a = posIn(from, m), ids = Object.keys(H.st).filter(id => H.st[id].s === 'jar');
       if (of(from).s !== 'free' || from === A || !a || flat(a, JAR) > JAR.r + 3.5 || !ids.length || H.over) return;
       for (const id of ids) H.st[id] = { s: 'free', k: H.st[id].k }; H.resc[from] = (H.resc[from] || 0) + ids.length; cast({ k: 'pop', by: from }); push();
     }
     if (m.t === 'noise' && A && A !== from) net.sendTo(A, { t: 'fx', k: 'noise', x: m.x, y: m.y, z: m.z, l: m.l });
     if (m.t === 'spot' && A && of(from).s === 'free') cast({ k: 'spot', id: from });
-    if (m.t === 'stomp' && from === A) { const a = posOf(from); if (a) cast({ k: 'stomp', x: a.x, y: a.y, z: a.z }); }
+    if (m.t === 'stomp' && from === A) { const a = posIn(from, m); if (a) cast({ k: 'stomp', x: a.x, y: a.y, z: a.z }); }
     if (m.t === 'yell' && from === A) cast({ k: 'yell' });
   };
-  H.onJoin = id => { net.sendTo(id, { t: 'hunt', st: H.st, hold: holdLeft() }); if (H.decoys.length) net.sendTo(id, { t: 'decoys', d: H.decoys.map(d => d.raw) }); };
+  H.onJoin = id => { net.sendTo(id, { t: 'hunt', st: H.st, hold: holdLeft(), head: +headLeft().toFixed(1) }); if (H.decoys.length) net.sendTo(id, { t: 'decoys', d: H.decoys.map(d => d.raw) }); };
   H.onLeave = id => { if (H.st[id]) { delete H.st[id]; push(); } check(); };
   // ALEX changed or left: nobody stays in a hand that is gone
   H.onRoles = () => { if (!net.host) return; const id = heldId(); if (id && !alexId()) { H.st[id] = { s: 'free', k: H.st[id].k }; push(); } };
@@ -163,13 +179,17 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
 
   // ---------- everyone's side ----------
   H.onHost = m => {
-    if (m.t === 'hunt') { const was = my(); H.st = m.st || {}; if (heldId()) H.heldAt = performance.now() - (RULES.hold - (m.hold || RULES.hold)) * 1000; mine(was, my()); return true; }
+    if (m.t === 'hunt') { const was = my(); H.st = m.st || {}; if (!net.host) H.headEnd = performance.now() + (m.head || 0) * 1000; if (m.head > 1 && !H.headSaid) headStart(); if (heldId()) H.heldAt = performance.now() - (RULES.hold - (m.hold || RULES.hold)) * 1000; mine(was, my()); return true; }
     if (m.t === 'decoys') { buildDecoys(m.d); return true; }
     if (m.t === 'fx') { fx(m); return true; }
     if (m.t === 'over') { over(m); return true; }
     if (m.t === 'reset') { H.reset(); toPick(); return true; }
     return false;
   };
+  function headStart() {
+    H.headSaid = true; const AP = alexId() && G.players.get(alexId()); if (AP) AP.act = { a: 'Yell', t: 2.5 }; sfx('roar', 0.8);
+    if (G.role === 'alex') banner('HOMEWORK?!', 'You are too angry to move. Your toys are getting away.', 5, 'bad'); else banner('ALEX IS FURIOUS', 'Climb out of the chest and hide before he comes.', 5);
+  }
   // my own state changed
   function mine(was, now) {
     if (was.s === now.s || !G.me) return;
@@ -183,7 +203,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   }
   function fx(m) {
     const A = alexId(), AP = A && G.players.get(A), iAmAlex = G.role === 'alex' && G.phase === 'play';
-    if (m.k === 'act' && AP) AP.act = { a: m.a, t: 1.1 };
+    if (m.k === 'act' && AP) AP.act = { a: m.a, t: 1.1, s: m.a === 'Grab' ? 2.2 : 1 };
     if (m.k === 'decoy') { const d = H.decoys[m.i]; if (d) d.fall = 3; if (iAmAlex) { hud.feed('Just a toy.'); sfx('back', 0.6); } }
     if (m.k === 'caught') { hud.feed(`<b>${name(m.id)}</b> was caught`); if (iAmAlex) { sfx('ding'); input.rumble(0.6, 0.4, 150); } }
     if (m.k === 'jar') { hud.feed(`<b>${name(m.id)}</b> is in the jar`); sfx('clink'); }
@@ -210,7 +230,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   }
   H.reset = () => {
     if (H.note) { H.noteText = ''; H.note.classList.remove('on'); }
-    H.stallEnd = 0; if (H.alsoReset) H.alsoReset();
+    H.stallEnd = 0; H.headEnd = 0; H.headSaid = false; H.dashBar = 1; H.dashLock = false; if (H.alsoReset) H.alsoReset();
     H.st = {}; H.over = false; H.resc = {}; H.stamina = 1; H.frozen = false; H.stun = 0; H.twist = 0; H.eatT = 0; H.grabT = H.stompT = H.yellT = 0; H.marks.clear(); H.eating.clear(); H.watchId = null; H.holdEnd = 0;
     for (const P of G.players.values()) if (P.id !== net.myId) P.g.visible = true;
     if (H.black) H.black.classList.remove('on'); if (showResults.close) showResults.close(); hud.timer(null); hud.prompt(null);
@@ -254,7 +274,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     tick('grabT'); tick('stompT'); tick('yellT'); tick('spotT'); tick('noiseT'); tick('stun'); tick('swing'); H.loud = Math.max(0, H.loud - dt * 1.5);
     if (net.host) hostTick(dt);
     for (const k of ['freeze', 'noise']) H.bars[k].el.style.display = toy && s !== 'eaten' ? '' : 'none';
-    for (const k of ['stomp', 'yell']) H.bars[k].el.style.display = toy ? 'none' : '';
+    for (const k of ['stomp', 'yell', 'sprint']) H.bars[k].el.style.display = toy ? 'none' : '';
     let prompt = null, text = '';
     if (toy) {
       H.running = s === 'free' && G.me.grounded && sp > SIZE.toy.walk * 1.15;
@@ -271,23 +291,23 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
       const jarred = Object.values(H.st).some(x => x.s === 'jar');
       if (s === 'free' && jarred && Math.hypot(f.x - JAR.x, f.z - JAR.z) < JAR.r + 2 && f.y > JAR.y - 0.6) {
         prompt = 'grab'; text = 'Hold to twist the lid';
-        if (input.down('grab')) { H.twist += dt / RULES.twist; if ((H.twistN = (H.twistN || 0) + dt) > 0.6) { H.twistN = 0; H.noiseT = 0; H.noise(1, f); sfx('tick'); } if (H.twist >= 1) { H.twist = 0; net.send({ t: 'rescue' }); } } else H.twist = Math.max(0, H.twist - dt);
+        if (input.down('grab')) { H.twist += dt / RULES.twist; if ((H.twistN = (H.twistN || 0) + dt) > 0.6) { H.twistN = 0; H.noiseT = 0; H.noise(1, f); sfx('tick'); } if (H.twist >= 1) { H.twist = 0; net.send({ t: 'rescue', ...H.here() }); } } else H.twist = Math.max(0, H.twist - dt);
       } else H.twist = 0;
       if (s === 'jar') { prompt = null; }
       if (s === 'free' && !prompt && H.frozen) { prompt = 'freeze'; text = 'Frozen'; }
-      hud.timer(s === 'held' ? RULES.hold - (performance.now() - H.heldAt) / 1000 : null);
+      hud.timer(s === 'held' ? RULES.hold - (performance.now() - H.heldAt) / 1000 : headLeft() > 0 ? headLeft() : null);
     } else {
-      H.bars.stomp.set(1 - H.stompT / RULES.stompCd); H.bars.yell.set(1 - H.yellT / RULES.yellCd);
+      H.bars.stomp.set(1 - H.stompT / RULES.stompCd); H.bars.yell.set(1 - H.yellT / RULES.yellCd); H.bars.sprint.set(H.dashBar);
       const holding = heldId(), nearJar = Math.hypot(f.x - JAR.x, f.z - JAR.z) < RULES.jarReach;
       const target = holding ? null : aim();
       if (holding) { prompt = 'grab'; text = nearJar ? 'Put it in the jar' : 'Carry it to the jar on the kitchen island'; }
       else if (target) { prompt = 'grab'; text = 'Grab'; }
-      hud.timer(holding ? RULES.hold - (performance.now() - H.heldAt) / 1000 : null);
+      hud.timer(holding ? RULES.hold - (performance.now() - H.heldAt) / 1000 : headLeft() > 0 ? headLeft() : null);
       if (H.stalled()) { prompt = null; } else if (input.pressed('grab') && H.grabT <= 0) {
-        if (holding) { if (nearJar) { net.send({ t: 'jar' }); H.grabT = 0.5; } }
-        else { H.grabT = RULES.grabCd; H.swing = 0.25; sfx('whoosh'); net.send({ t: 'grab', ...(target || {}) }); if (!target) G.dip = Math.max(G.dip, 0.6); }
+        if (holding) { if (nearJar) { net.send({ t: 'jar', ...H.here() }); H.grabT = 0.5; } }
+        else { H.grabT = RULES.grabCd; H.swing = 0.25; sfx('whoosh'); net.send({ t: 'grab', ...(target || {}), ...H.here(), low: G.pitch < -0.55 ? 1 : 0 }); if (!target) G.dip = Math.max(G.dip, 0.6); }
       }
-      if (!H.stalled() && input.pressed('stomp') && H.stompT <= 0) { H.stompT = RULES.stompCd; G.dip = 1.8; net.send({ t: 'stomp' }); }
+      if (!H.stalled() && input.pressed('stomp') && H.stompT <= 0) { H.stompT = RULES.stompCd; G.dip = 1.8; net.send({ t: 'stomp', ...H.here() }); }
       if (!H.stalled() && input.pressed('yell') && H.yellT <= 0) { H.yellT = RULES.yellCd; net.send({ t: 'yell' }); G.shake = 0.5; }
     }
     const note = toy && s === 'jar' ? 'In the jar. A friend can twist the lid to let you out.' : ''; if (note !== H.noteText) { H.noteText = note; H.note.textContent = note; H.note.classList.toggle('on', !!note); }
@@ -341,7 +361,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
     const hit = see(V, V2, dist); if (hit) dist = Math.max(0.5, hit.timeOfImpact - 0.3);
     cam.position.copy(V).addScaledVector(V2, dist); cam.lookAt(V);
     hud.prompt('jump', `Watching ${(net.players.get(H.watchId) || {}).name || 'a player'} · next`); hud.timer(null);
-    for (const k of ['freeze', 'noise', 'stomp', 'yell']) H.bars[k].el.style.display = 'none';
+    for (const k of ['freeze', 'noise', 'stomp', 'yell', 'sprint']) H.bars[k].el.style.display = 'none';
     if (net.host) hostTick(dt);
   };
   return H;

@@ -10,7 +10,7 @@ const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--ena
 const page = await (await browser.newContext({ viewport: { width: 640, height: 400 } })).newPage();
 page.on('pageerror', e => console.log('[pageerror]', e.message)); page.on('console', m => { if (m.type() === 'warning' && /house|game/.test(m.text())) console.log('[page]', m.text()); });
 await page.addInitScript(() => localStorage.setItem('nk-quality', 'low'));
-await page.goto('http://127.0.0.1:8094/?nosplash=1&nofs=1&net=local&turn=off&autohost=1&name=Plan&code=PLANS');
+await page.goto('http://127.0.0.1:8094/?nosplash=1&head=0&nofs=1&net=local&turn=off&autohost=1&name=Plan&code=PLANS');
 await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 });
 await page.click('#nk-start', { force: true }); await page.waitForFunction(() => KIT.game.running, null, { timeout: 60000 });
 await page.evaluate(() => KIT.game.begin()); await page.waitForFunction(() => KIT.game.me, null, { timeout: 30000 });

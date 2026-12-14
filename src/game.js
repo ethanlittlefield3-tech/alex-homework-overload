@@ -55,7 +55,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     const wanted = i => near.some(n => n[1] === i);
     for (const s of lamps) s.k = Math.max(0, Math.min(1, s.k + (wanted(s.at) ? dt : -dt) * 2.5));
     for (const [, i] of near) if (!lamps.some(s => s.at === i)) { const s = lamps.find(s => s.k === 0 && !wanted(s.at)); if (s) { s.at = i; s.l.position.set(L[i][0], L[i][1], L[i][2]); s.l.color.set(L[i][3]); s.l.distance = L[i][5]; } }
-    G.lampK += ((tricks.dark() ? 0 : 1) - G.lampK) * Math.min(1, dt * 4); hemi.intensity = 0.2 + 0.35 * G.lampK; // the fuse box: lamps out, and the rooms a shade darker
+    const wall = Math.min(0.5, (performance.now() - (G.lampAt || performance.now())) / 1000); G.lampAt = performance.now(); // the fuse runs on the wall clock, so the fade does too
+    G.lampK += ((tricks.dark() ? 0 : 1) - G.lampK) * Math.min(1, wall * 4); hemi.intensity = 0.2 + 0.35 * G.lampK; // the fuse box: lamps out, and the rooms a shade darker
     for (const s of lamps) s.l.intensity = s.at < 0 ? 0 : L[s.at][4] * 8 * s.k * G.lampK;
   }
   G.onQuality = (level, L, shChanged) => {
@@ -232,7 +233,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   G.begin = () => { if (!net.host) return; G.phase = 'play'; net.broadcast({ t: 'begin', roles: G.roles }); };
   function onBegin(roles) {
     G.roles = roles; hidePick(); if (G.phase === 'play' && G.me) return; G.phase = 'play';
-    applyRoles(roles); spawn(roles.alex === net.myId ? 'alex' : 'toy');
+    applyRoles(roles); spawn(roles.alex === net.myId ? 'alex' : 'toy'); hunt.onBegin();
     input.wantLock = true; input.showTouch(true); hud.show(true); // the pointer locks on the next click (browsers only allow it on a gesture)
   }
 
@@ -310,7 +311,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (!toy && input.pressed('light')) { G.light = !G.light; sfx('click', 0.4); }
     // move my own body, at once (src/move.js: easing, hopping, and climbing for toys)
     const fx = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
-    const speed = G.crouch ? S.sneak : input.down('sprint') ? S.run : S.walk;
+    const dash = !toy && hunt.dash(dt, mine && mode !== 'still' && input.down('sprint') && !G.crouch && Math.hypot(input.move.x, input.move.y) > 0.2);
+    const speed = G.crouch ? S.sneak : dash ? SIZE.toy.run * hunt.rules.sprintX : input.down('sprint') ? S.run : S.walk; G.speedNow = speed;
     if (input.pressed('jump')) G.jumpQ = true;
     const inp = { mx: fx * input.move.y - fz * input.move.x, mz: fz * input.move.y + fx * input.move.x, speed, jump: input.down('jump'), pressed: false, crouch: input.down('crouch') };
     if (mode === 'still') { inp.mx = inp.mz = 0; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
@@ -386,15 +388,15 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       if (!P.anim) continue;
       const v = P.g.position.distanceTo(P.prev) / Math.max(dt, 1e-3), vy = (P.g.position.y - P.prev.y) / Math.max(dt, 1e-3); P.prev.copy(P.g.position);
       P.spd += (v - P.spd) * Math.min(1, dt * 10);
-      if (P.role === 'alex' && P.act && (P.act.t -= dt) > 0) { P.anim.play(P.act.a, 0.12); P.anim.mixer.timeScale = 1; } // a grab, a stomp, a yell, a bite
-      else if (P.role === 'alex') { const moving = P.spd > 1.5; P.anim.play(P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = moving ? Math.min(1.5, P.spd / 17) : 1; }
+      if (P.role === 'alex' && P.act && (P.act.t -= dt) > 0) { P.anim.play(P.act.a, 0.12); P.anim.mixer.timeScale = P.act.s || 1; } // a grab, a stomp, a yell, a bite
+      else if (P.role === 'alex') { const moving = P.spd > 1.5, dash = !P.crouch && P.spd > SIZE.alex.run + 1.5; P.anim.play(dash ? 'Run' : P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = dash ? Math.max(0.6, P.spd / 30) : moving ? Math.min(1.5, P.spd / 17) : 1; }
       else { const st = hunt.of(P.id).s; P.anim.play(st === 'held' ? 'fall' : P.down ? 'die' : P.frozen ? 'static' : Math.abs(vy) > 2.5 ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.5 ? 'walk' : 'idle', P.frozen ? 0.08 : 0.2, P.down); P.anim.mixer.timeScale = 1; }
       P.anim.update(dt);
     }
   }
 
   G.hints = () => G.role === 'alex'
-    ? `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('grab')} grab · ${input.glyph('stomp')} stomp · ${input.glyph('yell')} yell · ${input.glyph('crouch')} crouch (hold still to look under things) · ${input.glyph('light')} flashlight · ${input.glyph('sprint')} run`
+    ? `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('grab')} grab · ${input.glyph('stomp')} stomp · ${input.glyph('yell')} yell · ${input.glyph('crouch')} crouch (hold still to look under things) · ${input.glyph('light')} flashlight · ${input.glyph('sprint')} sprint (short bursts)`
     : `${input.device === 'touch' ? 'Left thumb moves · right thumb looks' : input.device === 'pad' ? '<kbd class="gp gs">LS</kbd> move · <kbd class="gp gs">RS</kbd> look' : '<kbd>WASD</kbd> move · <kbd>Mouse</kbd> look'} · ${input.glyph('jump')} jump, hold to climb · ${input.glyph('freeze')} freeze · ${input.glyph('crouch')} sneak · ${input.glyph('sprint')} run (loud)`;
   G.stop = () => { G.running = false; hidePick(); if (loadEl) paintLoad(); document.body.classList.remove('nk-ingame'); input.wantLock = false; input.showTouch(false); input.unlockPointer(); };
   G.onSettings = S => { G.fov = S.fov; cam.fov = S.fov; cam.updateProjectionMatrix(); G.shakeOn = S.shake; };

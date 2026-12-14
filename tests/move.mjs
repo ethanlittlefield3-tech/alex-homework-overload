@@ -15,7 +15,7 @@ async function open(role, code) {
   const page = await (await browser.newContext({ viewport: { width: 320, height: 200 } })).newPage(); page.setDefaultTimeout(30000 * Math.max(1, SLOW)); // a small picture: software drawing on a CI machine is the slow part
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(() => localStorage.setItem('nk-quality', 'low'));
-  await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&nofs=1&net=local&turn=off&autohost=1&name=${role}&code=${code}`);
+  await page.goto(`http://127.0.0.1:${PORT}/?nosplash=1&head=0&nofs=1&net=local&turn=off&autohost=1&name=${role}&code=${code}`);
   await page.waitForFunction(() => window.KIT && KIT.net.code, null, { timeout: 60000 * SLOW });
   await page.click('#nk-start', { force: true });
   await page.waitForFunction(() => KIT.game.running, null, { timeout: 60000 * SLOW });
