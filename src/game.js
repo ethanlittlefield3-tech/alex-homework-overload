@@ -232,7 +232,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   }
   const hidePick = () => { if (!pick) return; pick.remove(); pick = null; input.menu(null); };
   G.claimAlex = () => net.send({ t: 'claim' }); // for the tests
-  G.scene = scene; G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; G.groups = GROUPS;
+  G.renderer = renderer; G.scene = scene; G.sizes = SIZE; G.rooms = ROOMS; G.roomAt = roomAt; G.groups = GROUPS;
   // one storey seen from straight above, as a PNG data URL (tests/plan.mjs): east is right, north is down
   G.planView = (y0, y1, [x0, x1, z0, z1] = [-72, 124, -52, 52], k = 8) => {
     const c = new THREE.OrthographicCamera(-(x1 - x0) / 2, (x1 - x0) / 2, (z1 - z0) / 2, -(z1 - z0) / 2, 0.05, y1 - y0);
@@ -334,7 +334,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     if (mode === 'still' || haul.cine()) { inp.mx = inp.mz = 0; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
     // hitched to the trailer: my stick pulls the team, and my body keeps to its place in the harness
     const tow = toy && mine && mode === 'play' ? haul.harness(dt, G.me.feet(), inp.mx, inp.mz) : null;
-    if (tow) { inp.mx = tow.mx; inp.mz = tow.mz; inp.speed = tow.speed; inp.jump = false; inp.crouch = false; G.jumpQ = false; }
+    if (tow) { inp.mx = tow.mx; inp.mz = tow.mz; inp.speed = tow.speed; inp.jump = tow.jump; inp.crouch = false; G.jumpQ = tow.jump; }
     let f;
     if (mine) { const alpha = physics.step(dt, step => { inp.pressed = !!G.jumpQ; G.jumpQ = false; G.mv.step(step, inp); }); G.mv.after(); G.climbing = !!G.mv.grab; f = G.mv.at(alpha); }
     else { f = G.me.feet(); G.climbing = false; G.jumpQ = false; G.mv.vx = G.mv.vz = 0; }

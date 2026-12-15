@@ -2,7 +2,7 @@
 //   When all eight parts are on, the toys hitch up at the front of the trailer. Once every free toy is hitched, the hideout's
 //   loose wall panel crashes over into the basement (ALEX hears it anywhere) and the trailer can move. Each hitched toy pulls the
 //   way its stick points: pulls add up, so the team steers together, and more pullers go faster. The trailer climbs the
-//   basement stairs, crosses the house and goes out the back door. Outside under the sky the solar bar fills; when it is full
+//   basement stairs, crosses the house and bumps the front door open. Outside under the sky the solar bar fills; when it is full
 //   the chopper lifts off and the toys win. ALEX can pick pullers off the harness one by one.
 // The host moves the trailer and sends its pose; each hitched toy keeps its own body at its place in the harness.
 import * as THREE from 'three';
@@ -31,6 +31,7 @@ defineSfx('rotor', [['sawtooth', 70, 90, 0.14, 0.25]]);
 export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, parts }) {
   const { world, RAPIER } = physics;
   const panel = () => G.house && G.house.panel; // the hideout's loose wall panel (src/house.js)
+  const door = () => G.house && G.house.frontDoor; // the front door, shut until the trailer reaches it
   const now = () => performance.now();
   const H = { ph: 'build', tr: { x: HOUSE.pad.x, y: Y.BF, z: HOUSE.pad.z, h: Math.PI / 2, p: 0, v: 0 }, show: null, hitch: [], solar: 0, prompt: null, text: '', pulls: new Map(), liftT: 0, sendT: 0, pullT: 0, rollT: 0, panelT: 0 };
   H.rules = PULL;
@@ -39,7 +40,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
   const start = () => ({ x: HOUSE.pad.x, y: Y.BF, z: HOUSE.pad.z, h: Math.PI / 2, p: 0, v: 0 });
   H.hitched = id => H.hitch.includes(id);
   // where the k-th puller stands in the harness, in front of the trailer (pairs, one row behind another)
-  H.slot = (k, tr = H.show || H.tr) => { const [fx, fz] = fwdOf(tr.h), [rx, rz] = rightOf(tr.h), f = PULL.L / 2 + 1.7 + Math.floor(k / 2) * 1.3, r = (k % 2 ? 1 : -1) * 0.8; return [tr.x + fx * f + rx * r, tr.y, tr.z + fz * f + rz * r]; };
+  H.slot = (k, tr = H.show || H.tr) => { const [fx, fz] = fwdOf(tr.h), [rx, rz] = rightOf(tr.h), f = PULL.L / 2 + 1.7 + Math.floor(k / 2) * 1.3, r = (k % 2 ? 1 : -1) * 0.8; return [tr.x + fx * f + rx * r, tr.y + Math.tan(tr.p || 0) * f, tr.z + fz * f + rz * r]; }; // up the slope on stairs
   const front = (tr = H.show || H.tr) => { const [fx, fz] = fwdOf(tr.h); return [tr.x + fx * (PULL.L / 2 + 1), tr.y, tr.z + fz * (PULL.L / 2 + 1)]; };
 
   // ---------- the trailer ----------
@@ -65,7 +66,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
   }
 
   // ---------- the host's side ----------
-  const wire = () => ({ t: 'haul', ph: H.ph, tr: [+H.tr.x.toFixed(2), +H.tr.y.toFixed(2), +H.tr.z.toFixed(2), +H.tr.h.toFixed(3), +H.tr.p.toFixed(3), +H.tr.v.toFixed(2)], hitch: H.hitch, solar: +H.solar.toFixed(3) });
+  const wire = () => ({ t: 'haul', ph: H.ph, tr: [+H.tr.x.toFixed(2), +H.tr.y.toFixed(2), +H.tr.z.toFixed(2), +H.tr.h.toFixed(3), +H.tr.p.toFixed(3), +H.tr.v.toFixed(2)], hitch: H.hitch, solar: +H.solar.toFixed(3), door: door() && !door().body ? 1 : 0 });
   const push = () => { H.sent = now(); net.broadcast(wire()); };
   const cast = m => net.broadcast({ t: 'hfx', ...m });
   const free = id => net.players.has(id) && id !== A() && hunt.of(id).s === 'free';
@@ -91,6 +92,8 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     }
     if (H.ph === 'haul') {
       roll(dt);
+      const fr = front(H.tr), D = door(); // the front door: the trailer bumps it open, and ALEX hears that anywhere too
+      if (D && D.body && Math.hypot(fr[0], fr[2] + 49.1) < 5 && Math.abs(fr[1]) < 3) { openDoor(); cast({ k: 'door' }); hunt.boom(0, 2, -49); push(); }
       if (!inside(H.tr.x, H.tr.z)) H.solar = Math.min(1, H.solar + dt / PULL.solar);
       if (H.solar >= 1) { H.ph = 'lift'; H.liftAt = now(); cast({ k: 'lift' }); push(); return; }
       if (now() - (H.sent || 0) > 66) push();
@@ -106,7 +109,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     tr.v += clamp(want - tr.v, -PULL.accel * 2 * dt, PULL.accel * dt);
     if (tr.v < 0.01) { tr.v = 0; return; }
     const d = tr.v * dt, [fx, fz] = fwdOf(tr.h);
-    if (!tryMove(fx * d, fz * d) && !tryMove(fx * d, 0) && !tryMove(0, fz * d)) tr.v *= 0.5;
+    if (!tryMove(fx * d, fz * d)) { H.why = H.block; if (!tryMove(fx * d, 0) && !tryMove(0, fz * d)) tr.v *= 0.5; } else H.why = '';
   }
   const ray = (x, y, z, dx, dy, dz, len) => { const hit = world.castRay(new RAPIER.Ray({ x, y, z }, { x: dx, y: dy, z: dz }), len, true, undefined, SEE, G.me ? G.me.col : undefined); return hit ? hit.timeOfImpact : null; };
   const floorAt = (x, z, y) => { const t = ray(x, y + PULL.climb + 0.4, z, 0, -1, 0, PULL.climb + PULL.drop + 0.4); return t == null ? null : y + PULL.climb + 0.4 - t; };
@@ -127,6 +130,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     tr.x = nx; tr.z = nz; tr.y = (fy2 + back) / 2; tr.p = Math.atan2(fy2 - back, PULL.L);
     return true;
   }
+  function openDoor() { const D = door(); if (D && D.body) { physics.remove(D.body); D.body = null; } if (D && !H.doorT) H.doorT = 0.001; }
   function dropPanel() { const P = panel(); if (P && P.body) { physics.remove(P.body); P.body = null; } }
   H.place = (x, y, z, h) => { if (!net.host) return; Object.assign(H.tr, { x, z, h, y: floorAt(x, z, y) ?? y, p: 0, v: 0 }); H.show = null; push(); }; // for the tests
   H.front = () => front();
@@ -139,6 +143,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
       if (!H.show || Math.hypot(H.show.x - H.tr.x, H.show.z - H.tr.z) > 12) H.show = { ...H.tr };
       if (was !== 'haul' && H.ph === 'haul') H.panelT = Math.max(H.panelT, 0.001);
       if (H.ph === 'haul' || H.ph === 'lift') dropPanel();
+      if (m.door) openDoor();
       return true;
     }
     if (m.t !== 'hfx') return false;
@@ -147,6 +152,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     if (m.k === 'hitch') { sfx('hitch', m.by === net.myId ? 0.6 : 0.2); if (toy) hud.feed(`<b>${hunt.name(m.by)}</b> hitched up`); }
     if (m.k === 'unhitch' && toy) hud.feed(`<b>${hunt.name(m.by)}</b> let go of the harness`);
     if (m.k === 'drop') { H.panelT = 0.001; sfx('crash', 1); G.shake = Math.max(G.shake || 0, toy ? 1.2 : 0.8); hunt.say('CRASH!', toy ? 'The wall is down. Pull! Out to the lawn, into the sun.' : 'Something just crashed in the basement.', 4, toy ? 'good' : 'bad'); }
+    if (m.k === 'door') { openDoor(); sfx('crash', 0.7); hunt.say('THE FRONT DOOR!', toy ? 'It\'s open. Out onto the lawn!' : 'They knocked the front door open.', 3, toy ? 'good' : 'bad'); }
     if (m.k === 'lift') { H.liftT = 0.001; H.liftFrom = { ...(H.show || H.tr) }; document.body.classList.add('ax-cine'); hunt.say('LIFT-OFF', '', 3, 'good'); }
     return true;
   };
@@ -158,7 +164,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     if ((H.pullT -= dt) <= 0 || Math.abs(mx - (H.lastX || 0)) + Math.abs(mz - (H.lastZ || 0)) > 0.4) { H.pullT = 0.1; H.lastX = mx; H.lastZ = mz; net.send({ t: 'pull', x: +mx.toFixed(2), z: +mz.toFixed(2) }); }
     const s = H.slot(k), dx = s[0] - f.x, dz = s[2] - f.z, d = Math.hypot(dx, dz);
     if (d > 5 || Math.abs(s[1] - f.y) > 4) { G.me.teleport(s[0], s[1] + 0.6, s[2]); if (G.mv.teleported) G.mv.teleported(); return { mx: 0, mz: 0, speed: 0 }; }
-    return { mx: d > 0.05 ? dx / d * Math.min(1, d / 0.5) : 0, mz: d > 0.05 ? dz / d * Math.min(1, d / 0.5) : 0, speed: Math.max(4, (H.show ? H.show.v : 0) + d * 6) };
+    return { mx: d > 0.05 ? dx / d * Math.min(1, d / 0.5) : 0, mz: d > 0.05 ? dz / d * Math.min(1, d / 0.5) : 0, speed: Math.max(4, (H.show ? H.show.v : 0) + d * 6), jump: s[1] > f.y + 0.35 && d > 0.3 }; // hop up the stairs to keep up
   };
   H.update = (dt, f) => {
     if (net.host) hostTick(dt);
@@ -194,6 +200,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     if (S.v > 0.3 && (H.rollT -= dt) <= 0) { H.rollT = 0.45; const d = Math.hypot(S.x - cam.position.x, S.z - cam.position.z); if (d < 60) sfx('creak', clamp(1 - d / 60, 0.1, 0.7)); }
     // the panel falls over into the basement
     if (H.panelT > 0 && panel()) { H.panelT = Math.min(1, H.panelT + dt * 1.6); panel().g.rotation.z = -(Math.PI / 2) * H.panelT * H.panelT; if (H.panelT >= 1) H.panelT = -1; }
+    if (H.doorT > 0 && door()) { H.doorT = Math.min(1, H.doorT + dt * 2); door().g.rotation.y = 1.6 * (1 - (1 - H.doorT) * (1 - H.doorT)); if (H.doorT >= 1) H.doorT = -1; } // swings out onto the porch
     // the solar bar, for everyone once the haul is on
     const showBar = play && (H.ph === 'haul' || H.ph === 'lift'); H.bar.el.style.display = showBar ? '' : 'none'; if (showBar) H.bar.set(H.solar);
     // lift-off: the chopper rises off the trailer, rotor spinning, and every camera watches it go
@@ -210,6 +217,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     H.ph = 'build'; H.tr = start(); H.show = null; H.hitch = []; H.solar = 0; H.pulls.clear(); H.liftT = 0; H.panelT = 0;
     document.body.classList.remove('ax-cine');
     const P = panel(); if (P) { P.g.rotation.z = 0; if (!P.body) P.body = physics.staticBox({ size: [1.5, PANEL.h, PANEL.z1 - PANEL.z0], pos: [-43.25, Y.BF + PANEL.h / 2, (PANEL.z0 + PANEL.z1) / 2] }); }
+    const D = door(); if (D) { D.g.rotation.y = 0; H.doorT = 0; if (!D.body) D.body = physics.staticBox({ size: [10, 21, 0.6], pos: [0, 10.5, -49.1] }); }
     const rotor = parts.built[0]; if (rotor) rotor.rotation.y = 0;
     if (H.bar) H.bar.el.style.display = 'none';
     pose(H.tr);

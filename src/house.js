@@ -238,7 +238,10 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   for (const [x0, x1, z0, z1, y0, y1] of [[-55, -25, -49.8, -49.6, 8, 20], [25, 38, -49.8, -49.6, 8, 20], [50, 60, -49.8, -49.6, 8, 20], [20, 35, 49.6, 49.8, 9, 19], [-55, -30, 49.6, 49.8, 8, 20]]) box(x0, x1, y0, y1, z0, z1, M.glass, { cast: false });
   for (const [z0, z1, y0, y1] of [[20, 40, 8, 20]]) box(-69.8, -69.6, y0, y1, z0, z1, M.glass, { cast: false });
   // the front door (shut) and the back door with its cat flap
-  box(-5, 5, 0, 21, -49.4, -48.8, M.door);
+  // the front door is its own piece, hinged at x -5: the toys' trailer bumps it open on the way out (src/haul.js)
+  { const g = new THREE.Group(), m = new THREE.Mesh(boxGeo(10, 21, 0.6), M.door); m.position.set(5, 10.5, 0); m.castShadow = true; m.receiveShadow = true; g.add(m);
+    g.position.set(-5, 0, -49.1); scene.add(g);
+    H.frontDoor = { g, body: physics.staticBox({ size: [10, 21, 0.6], pos: [0, 10.5, -49.1] }) }; }
   box(40, 50, 3.6, 21, 49.2, 49.8, M.door); box(40, 43.8, 0, 3.6, 49.2, 49.8, M.door); box(46.2, 50, 0, 3.6, 49.2, 49.8, M.door);
   box(43.8, 46.2, 3.4, 3.6, 49.0, 50.0, M.metal, { collide: false }); H.catFlap = { x: 45, z: 49.5 };
   // up the stairs

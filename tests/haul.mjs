@@ -77,19 +77,30 @@ try {
 
   // ---- pulling together: out through the hole in the wall ----
   await H(alex, () => { KIT.game.haul.debug = true; }); const t0 = await tr(alex);
-  const moved = await pull(-Math.PI / 2, x => KIT.game.haul.tr.x > x + 9, t0.x, 120000);
+  const moved = await pull(-Math.PI / 2, x => KIT.game.haul.tr.x > x + 26, t0.x, 180000); // past where the basement's boxes stand
   await alex.waitForTimeout(600 * SLOW); await frames(a, 4);
   const t1 = await tr(alex), ta = await tr(a), tb = await tr(b);
   const same = [ta, tb].every(t => Math.hypot(t.x - t1.x, t.z - t1.z) < 1 && Math.abs(t.y - t1.y) < 0.5);
   const kept = await Promise.all(toys.map((p, k) => H(p, k => { const s = KIT.game.haul.slot(KIT.game.haul.hitch.indexOf(KIT.net.myId)), f = KIT.game.me.feet(); return Math.hypot(s[0] - f.x, s[2] - f.z); }, k)));
-  ok('Both toys pulling the same way roll the trailer out through the hole; every screen shows it in the same place, the pullers still in harness', moved && same && kept.every(d => d < 2.5), `x ${t0.x.toFixed(1)} to ${t1.x.toFixed(1)}, screens ${ta.x.toFixed(1)} ${tb.x.toFixed(1)}, harness ${kept.map(d => d.toFixed(1)).join(' ')}`);
+  ok('Both toys pulling the same way roll the trailer out through the hole and on across the basement; every screen shows it in the same place, the pullers still in harness', moved && same && kept.every(d => d < 2.5), `x ${t0.x.toFixed(1)} to ${t1.x.toFixed(1)}, screens ${ta.x.toFixed(1)} ${tb.x.toFixed(1)}, harness ${kept.map(d => d.toFixed(1)).join(' ')}`);
 
   // ---- up the basement stairs ----
   await H(alex, () => KIT.game.haul.place(-8.3, -26, -24, 0));
   await Promise.all(all.map(p => waitFor(p, () => Math.abs(KIT.game.haul.tr.z + 24) < 1 || Math.abs((KIT.game.haul.show || KIT.game.haul.tr).z + 24) < 1, null, 15000)));
   const climbed = await pull(Math.PI, () => KIT.game.haul.tr.y > -6, null, 150000);
-  const up = await tr(alex);
-  ok('The team pulls the trailer up the basement stairs', climbed, `at ${up.x.toFixed(1)}, ${up.y.toFixed(1)}, ${up.z.toFixed(1)}`);
+  const up = await tr(alex); await frames(a, 4);
+  const onStairs = await Promise.all(toys.map(p => H(p, () => { const s = KIT.game.haul.slot(KIT.game.haul.hitch.indexOf(KIT.net.myId)), f = KIT.game.me.feet(); return [Math.hypot(s[0] - f.x, s[2] - f.z), Math.abs(s[1] - f.y)]; })));
+  ok('The team pulls the trailer up the basement stairs, and the pullers climb with it in their places', climbed && onStairs.every(([d, dy]) => d < 2.5 && dy < 2), `at ${up.x.toFixed(1)}, ${up.y.toFixed(1)}, ${up.z.toFixed(1)}; pullers ${onStairs.map(([d, dy]) => d.toFixed(1) + '/' + dy.toFixed(1)).join(' ')}`);
+
+  // ---- the front door: shut until the trailer gets there, then it swings open on every screen and ALEX hears it ----
+  const doorShut = (await Promise.all(all.map(p => H(p, () => !!KIT.game.house.frontDoor.body)))).every(Boolean);
+  await H(alex, () => KIT.game.haul.place(0, 0, -38, Math.PI));
+  await Promise.all(all.map(p => waitFor(p, () => Math.abs((KIT.game.haul.show || KIT.game.haul.tr).z + 38) < 1, null, 15000)));
+  const seenD = await H(alex, () => KIT.game.hunt.seen);
+  const outDoor = await pull(0, () => KIT.game.haul.tr.z < -54, null, 150000);
+  const opened = await Promise.all(all.map(p => waitFor(p, () => !KIT.game.house.frontDoor.body && KIT.game.house.frontDoor.g.rotation.y > 1.4, null, 20000)));
+  const heardD = await waitFor(alex, n => KIT.game.hunt.seen > n, seenD, 15000);
+  ok('The front door stays shut until the trailer reaches it, then swings open on every screen, ALEX hears it, and the trailer rolls out', doorShut && outDoor && opened.every(Boolean) && heardD, `shut ${doorShut}, out ${outDoor}, open ${opened.map(Number).join('')}, heard ${heardD}`);
 
   // ---- a puller who gets caught comes off the harness ----
   await H(alex, id => { KIT.game.hunt.st[id] = { ...KIT.game.hunt.of(id), s: 'jar' }; }, idB);
@@ -109,8 +120,8 @@ try {
   // ---- play again: the wall is back up, the trailer back on the pad ----
   await alex.waitForTimeout(1200 * SLOW); await alex.click('#nk-results [data-v="again"]', { force: true });
   await Promise.all(all.map(p => waitFor(p, () => KIT.game.phase === 'pick', null, 15000)));
-  const back = await Promise.all(all.map(p => waitFor(p, () => KIT.game.haul.ph === 'build' && !!KIT.game.house.panel.body && Math.abs(KIT.game.house.panel.g.rotation.z) < 0.01 && !document.body.classList.contains('ax-cine') && Math.abs(KIT.game.haul.tr.x + 56) < 0.5, null, 15000)));
-  ok('Playing again puts the wall back up and the trailer back on its pad on every screen', back.every(Boolean), back.map(Number).join(''));
+  const back = await Promise.all(all.map(p => waitFor(p, () => KIT.game.haul.ph === 'build' && !!KIT.game.house.panel.body && !!KIT.game.house.frontDoor.body && Math.abs(KIT.game.house.frontDoor.g.rotation.y) < 0.01 && Math.abs(KIT.game.house.panel.g.rotation.z) < 0.01 && !document.body.classList.contains('ax-cine') && Math.abs(KIT.game.haul.tr.x + 56) < 0.5, null, 15000)));
+  ok('Playing again puts the wall back up, shuts the front door and puts the trailer back on its pad on every screen', back.every(Boolean), back.map(Number).join(''));
   const links1 = await Promise.all(all.map(p => kit(p, () => window.__links)));
   ok('None of it rebuilt a shader on anyone\'s screen', links1.every((n, i) => n === links0[i]), links1.map((n, i) => n - links0[i]).join(','));
 } catch (e) { ok('The test ran to the end', false, e.message.split('\n')[0]); }

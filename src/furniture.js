@@ -203,7 +203,7 @@ export function layout({ Y, SPOTS }) {
   N('bookcaseOpen', -2); N('bookcaseOpen', 6); N('bookcaseOpen', 14); N('bookcaseClosed', 22);
   put('cardboardBoxClosed', -18.4, 44.5); put('cardboardBoxClosed', -13.8, 44.8, 1); put('cardboardBoxClosed', -16.2, 44.6, 0, { y: B + sz('cardboardBoxClosed')[1] });
   put('s:box-large', -28, 44.4, 1); put('s:barrel', -38.4, 44); put('s:chest', -33, 36.5);
-  put('cardboardBoxClosed', -39.4, 29.8); put('cardboardBoxClosed', -39.4, 36.4, 1); put('cardboardBoxOpen', -38.6, 23.4, 1);
+  put('cardboardBoxClosed', -52, 12); put('cardboardBoxClosed', -39.4, 36.4, 1); put('cardboardBoxOpen', -38.6, 23.4, 1);
   put('cardboardBoxClosed', -53.4, 19.5); put('cardboardBoxClosed', -48.6, 19.7, 1);
   put('c:tree-pine', 30, -22, 0, { s: 9 });
   put('table', 50, -14); on('cardboardBoxClosed', -4, 0); on('books', 4, 1); put('chair', 44, -6, 1); put('chair', 56, -7, 2); put('chair', 61, -12, 3);
