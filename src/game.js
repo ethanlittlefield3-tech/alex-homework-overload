@@ -70,13 +70,24 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   };
   // draw one frame. When the moon's shadows are due, they are drawn first without the players in them
   const hidden = [];
-  function draw() {
-    if (moonDirty) {
+  // floors out of sight: from the basement nothing upstairs can be seen, and from upstairs nothing in the basement, so those
+  // floors' merged pieces are not drawn (nor drawn into the flashlight's shadow). The climbing shaft runs through every floor,
+  // so near it everything stays. The moon's shadows are drawn with the whole house.
+  let cullAs = null;
+  function cullFloors(all) {
+    const p = cam.position, inShaft = p.x < -58 && p.z > 38;
+    const hide = all || inShaft ? '' : p.y < Y.GS[0] ? 'UA' : p.y > Y.UF ? 'B' : '';
+    if (hide === cullAs) return; cullAs = hide;
+    for (const grp of [G.house && G.house.shell, G.house && G.house.furniture]) if (grp) for (const m of grp.children) { const c = m.userData.cell; if (c) m.visible = !hide.includes(c[0]); }
+  }
+  G.cullFloors = cullFloors;
+  function draw(all) {
+    if (moonDirty) { cullFloors(true);
       moonDirty = false; moon.shadow.needsUpdate = true; hidden.length = 0;
       for (const P of G.players.values()) if (P.g.visible) { P.g.visible = false; hidden.push(P.g); }
       renderer.render(scene, cam); for (const g of hidden) g.visible = true;
     }
-    renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls;
+    cullFloors(!!all); renderer.render(scene, cam); G.lastDraws = renderer.info.render.calls;
   }
 
   // ----- the hunt: catching, the jar, freezing, noise (src/hunt.js) -----
@@ -104,7 +115,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       const sky = libSky(renderer, scene, 'moonlit_golf', { background: true, intensity: 0.12 }).then(() => { scene.backgroundIntensity = 0.5; scene.backgroundBlurriness = 0; }).catch(e => console.warn('[game] sky', e));
       const looks = Promise.all(['mixamo/boss.glb', ...TOYS.map(t => `kenney-mini-characters/${t}.glb`)].map(f => lib(f).catch(() => null)));
       const furn = await G.house.furnished; log('furniture'); await sky; log('sky'); prog(0.84);
-      if (furn) scene.add(furn);
+      if (furn) { scene.add(furn); cullAs = null; }
       // textures: wait for the pictures, then send them to the card one at a time
       const texs = new Set(); scene.traverse(o => { const m = o.material; if (m && !Array.isArray(m)) for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) texs.add(m[k]); });
       const t0 = performance.now(), got = t => t.image && (t.image.complete !== false) && (t.image.width || t.image.data);
@@ -118,7 +129,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       // player sees is an ordinary one
       const frame = () => new Promise(r => { const t = setTimeout(r, 100); requestAnimationFrame(() => { clearTimeout(t); r(); }); });
       cam.position.set(26, 105, 150); cam.lookAt(20, 12, 0); cam.updateMatrixWorld(); scene.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
-      draw(); scene.traverse(o => { if (o.isMesh) o.frustumCulled = true; }); log('drawn'); await frame(); G.loaded = true; prog(1);
+      draw(true); scene.traverse(o => { if (o.isMesh) o.frustumCulled = true; }); log('drawn'); await frame(); G.loaded = true; prog(1);
     })().catch(e => { console.warn('[game] load', e); G.loaded = true; paintLoad(); });
   };
   // the loading bar: shown until the house is ready to draw
@@ -132,8 +143,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   G.glow = new THREE.PointLight(0xffe6c0, 0, 7, 2); scene.add(G.glow);
 
   // ----- ALEX's flashlight: everyone sees its beam -----
-  G.torch = new THREE.SpotLight(0xfff1d6, 0, 220, 0.42, 0.45, 2); G.torch.shadow.mapSize.set(512, 512); G.torch.shadow.camera.near = 1; G.torch.shadow.bias = -0.0006;
-  G.torchTarget = new THREE.Object3D(); scene.add(G.torch, G.torchTarget); G.torch.target = G.torchTarget; G.torchOn = false; G.torch.shadow.autoUpdate = false; G.torch.shadow.needsUpdate = true;
+  G.torch = new THREE.SpotLight(0xfff1d6, 0, 170, 0.42, 0.45, 2); G.torch.shadow.mapSize.set(512, 512); G.torch.shadow.camera.near = 1; G.torch.shadow.bias = -0.0006;
+  G.torchTarget = new THREE.Object3D(); scene.add(G.torch, G.torchTarget); G.torch.target = G.torchTarget; G.torchOn = false; G.torchNear = 1; G.torch.shadow.autoUpdate = false; G.torch.shadow.needsUpdate = true;
 
   // ----- players -----
   function tag(name, color, big) {
@@ -319,6 +330,9 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       const a = G.t * 0.05 + 2.4; cam.position.set(26 + Math.sin(a) * 150, 105, Math.cos(a) * 130); cam.lookAt(20, 12, 0); // inside the ring of neighbours' houses
       lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); haul.after(dt); draw(); return;
     }
+    // once a round is under way (the players and the decoy toys are built), everything that may show later gets its shaders
+    // and pictures ready now, during ALEX's rant, so nothing stalls the first time it comes into view in a chase
+    if (!G.warmDone) { G.warmT = (G.warmT || 0) + dt; if (G.warmT > 1.5 && (hunt.decoyGroup.children.length || G.warmT > 6)) { G.warmDone = true; prewarm(); } }
     const S = SIZE[G.role], toy = G.role === 'toy';
     // what the hunt lets my body do: play, still (frozen or knocked over), held (in ALEX's hand) or gone (eaten: watching)
     const mode = hunt.mode(), mine = mode === 'play' || mode === 'still';
@@ -389,11 +403,26 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     hunt.after(dt); tricks.after(dt); parts.after(dt); haul.after(dt);
     lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); draw();
   };
+  async function prewarm() {
+    if (TEST) return;
+    const shown = [], hasLight = o => { let l = false; o.traverse(c => { if (c.isLight) l = true; }); return l; };
+    scene.traverse(o => { if (!o.visible && !hasLight(o)) { shown.push(o); o.visible = true; } });
+    let ready; try { ready = renderer.compileAsync(scene, cam); } finally { for (const o of shown) o.visible = false; } // the shaders are chosen at once; only the waiting is spread out
+    const texs = new Set(); scene.traverse(o => { if (o.material) for (const m of Array.isArray(o.material) ? o.material : [o.material]) for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) if (m[k]) texs.add(m[k]); });
+    const tick = slicer(6); for (const t of texs) { if (t.image && !renderer.properties.get(t).__webglTexture) renderer.initTexture(t); await tick(); }
+    await ready.catch(() => { });
+  }
   // the flashlight and a toy's glow fade on and off (they are never taken out of the scene: see the lamps above)
   const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), E1 = new THREE.Euler();
   function lightsTo(torch, glow, dt) {
     const k = Math.min(1, dt * 14); G.torchOn = torch;
-    G.torch.intensity += ((torch ? 2600 : 0) - G.torch.intensity) * k; if (!torch && G.torch.intensity < 1) G.torch.intensity = 0;
+    // up close the beam would burn a white disc into the wall: it dims as what it hits comes nearer, so the spot looks the same
+    if (torch) {
+      const T = G.torch.position; V1.copy(G.torchTarget.position).sub(T).normalize();
+      const hit = world.castRay(new RAPIER.Ray(T, V1), 26, true, undefined, 0xffff0002, G.me ? G.me.col : undefined);
+      const want = hit ? Math.max(0.1, (hit.timeOfImpact / 26) ** 2) : 1; G.torchNear += (want - G.torchNear) * Math.min(1, dt * 8);
+    }
+    G.torch.intensity += ((torch ? 2600 * G.torchNear : 0) - G.torch.intensity) * k; if (!torch && G.torch.intensity < 1) G.torch.intensity = 0;
     G.torch.shadow.autoUpdate = G.torch.intensity > 0; // no beam, no shadow pass
     G.glow.intensity += ((glow ? 1.2 : 0) - G.glow.intensity) * k;
   }

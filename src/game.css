@@ -60,3 +60,20 @@ body[data-device="touch"] #ax-round { top: calc(max(12px, env(safe-area-inset-to
 body.ax-cine #nk-hudkit, body.ax-cine #nk-hud, body.ax-cine #ax-round, body.ax-cine #ax-room, body.ax-cine #ax-pnote, body.ax-cine #ax-carry { opacity: 0 !important; transition: opacity .5s; }
 body.ax-cine::before, body.ax-cine::after { content: ''; position: fixed; left: 0; right: 0; height: 9vh; background: #000; z-index: 6; pointer-events: none; }
 body.ax-cine::before { top: 0; } body.ax-cine::after { bottom: 0; }
+/* ---------- phones (landscape, about 390 tall): clock over the bars top left, the controls line under the compass, nothing on top of anything ---------- */
+body[data-device="touch"] #ax-round { top: max(8px, env(safe-area-inset-top)); max-width: 25vw; font-size: 12px; padding: 4px 10px; }
+body[data-device="touch"] #nk-hudkit .nk-bars { top: calc(max(8px, env(safe-area-inset-top)) + 50px); width: min(calc(160px * var(--s)), 24vw); }
+body[data-device="touch"] #nk-hud { max-width: min(44vw, 380px); font-size: 12px; line-height: 1.55; padding: 4px 10px; }
+body[data-device="touch"] #nk-hud.ax-dim { animation: ax-gone 1.5s 10s forwards; }
+@keyframes ax-gone { to { opacity: 0; } }
+body[data-device="touch"] .nk-feed { max-width: 24vw; font-size: 12px; }
+body[data-device="touch"] .nk-feed div:nth-child(n+3) { display: none; }
+body[data-device="touch"] #ax-carry { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom)); max-width: 40vw; text-align: center; }
+/* the role pick on a short screen: the players' list beside the rest, so the buttons and the credits stay in view */
+@media (max-height: 500px) and (orientation: landscape) {
+  #ax-pick .nk-panel { width: min(760px, 100%); display: grid; grid-template-columns: 1fr minmax(200px, .8fr); column-gap: 18px; row-gap: 6px; align-content: start; }
+  #ax-pick .nk-panel > * { grid-column: 1; margin-top: 0; margin-bottom: 0; }
+  #ax-pick #ax-list { grid-column: 2; grid-row: 1 / span 8; min-width: 0; align-self: start; max-height: calc(100dvh - 60px); overflow-y: auto; }
+  #ax-pick h1 { font-size: 24px; margin: 0; }
+  #ax-pick .ax-credits { margin-top: 4px; }
+}
