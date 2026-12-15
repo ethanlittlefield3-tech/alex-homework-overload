@@ -200,7 +200,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     if (S.v > 0.3 && (H.rollT -= dt) <= 0) { H.rollT = 0.45; const d = Math.hypot(S.x - cam.position.x, S.z - cam.position.z); if (d < 60) sfx('creak', clamp(1 - d / 60, 0.1, 0.7)); }
     // the panel falls over into the basement
     if (H.panelT > 0 && panel()) { H.panelT = Math.min(1, H.panelT + dt * 1.6); panel().g.rotation.z = -(Math.PI / 2) * H.panelT * H.panelT; if (H.panelT >= 1) H.panelT = -1; }
-    if (H.doorT > 0 && door()) { H.doorT = Math.min(1, H.doorT + dt * 2); door().g.rotation.y = 1.6 * (1 - (1 - H.doorT) * (1 - H.doorT)); if (H.doorT >= 1) H.doorT = -1; } // swings out onto the porch
+    if (H.doorT > 0 && door()) { H.doorT = Math.min(1, H.doorT + dt * 2); door().g.rotation.y = 1.6 * (1 - (1 - H.doorT) * (1 - H.doorT)); if (H.doorT >= 1) { H.doorT = -1; if (G.redrawMoon) G.redrawMoon(); } } // swings out onto the porch
     // the solar bar, for everyone once the haul is on
     const showBar = play && (H.ph === 'haul' || H.ph === 'lift'); H.bar.el.style.display = showBar ? '' : 'none'; if (showBar) H.bar.set(H.solar);
     // lift-off: the chopper rises off the trailer, rotor spinning, and every camera watches it go
@@ -217,7 +217,7 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
     H.ph = 'build'; H.tr = start(); H.show = null; H.hitch = []; H.solar = 0; H.pulls.clear(); H.liftT = 0; H.panelT = 0;
     document.body.classList.remove('ax-cine');
     const P = panel(); if (P) { P.g.rotation.z = 0; if (!P.body) P.body = physics.staticBox({ size: [1.5, PANEL.h, PANEL.z1 - PANEL.z0], pos: [-43.25, Y.BF + PANEL.h / 2, (PANEL.z0 + PANEL.z1) / 2] }); }
-    const D = door(); if (D) { D.g.rotation.y = 0; H.doorT = 0; if (!D.body) D.body = physics.staticBox({ size: [10, 21, 0.6], pos: [0, 10.5, -49.1] }); }
+    const D = door(); if (D) { if (D.g.rotation.y && G.redrawMoon) G.redrawMoon(); D.g.rotation.y = 0; H.doorT = 0; if (!D.body) D.body = physics.staticBox({ size: [10, 21, 0.6], pos: [0, 10.5, -49.1] }); }
     const rotor = parts.built[0]; if (rotor) rotor.rotation.y = 0;
     if (H.bar) H.bar.el.style.display = 'none';
     pose(H.tr);

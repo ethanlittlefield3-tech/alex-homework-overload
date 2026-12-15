@@ -46,7 +46,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   const moon = new THREE.DirectionalLight(0xb8c8ff, 0.9); moon.position.set(-120, 160, 140); moon.castShadow = true;
   Object.assign(moon.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 10, far: 520 }); moon.shadow.bias = -0.0008; moon.shadow.normalBias = 0.4; moon.target.position.set(20, 0, 30); scene.add(moon, moon.target);
   // Nothing in the house moves, so the moon's shadows are drawn once (and again when the quality changes), not every frame.
-  moon.shadow.autoUpdate = false; let moonDirty = true;
+  moon.shadow.autoUpdate = false; let moonDirty = true; G.redrawMoon = () => { moonDirty = true; }; // the moon's shadows are drawn once; redraw them when something big moves (the front door)
   // The number of lights never changes while playing: a changed count makes the graphics card rebuild every shader, which
   // freezes the game for a moment. So a light that is off stays in the scene at brightness 0, and the house's lamps share
   // four lights that sit at the four lamps nearest the camera, fading as it moves from room to room.
