@@ -172,7 +172,7 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
     }
     if (m.t === 'pplug' && P.st.fan) { const f = P.pos[MOTOR]; if (near([f[0] + 5, f[1], f[2] + 3])) { P.st.fan = 0; cast({ k: 'unplug', by: from }); hunt.ping(f[0], f[1], f[2], 2); push(); } }
     if (m.t === 'punlock' && !P.st.drawer && mine === KEY && near(P.pos[BATTERY])) { P.st.drawer = 1; const k = P.st.it[KEY]; k.s = 'used'; k.by = []; cast({ k: 'unlock', by: from }); push(); }
-    if (m.t === 'phold') { if (m.on && (m.k === 'build' || m.k === 'pry')) holds.set(from, { k: m.k, t: now() }); else holds.delete(from); }
+    if (m.t === 'phold') { if (m.on && (m.k === 'build' || m.k === 'pry')) holds.set(from, { k: m.k, t: now(), p: hunt.posIn(from, m) }); else holds.delete(from); }
   };
   P.onJoin = id => { if (P.sent) net.sendTo(id, { t: 'parts', pick: P.pick, pos: P.pos, st: wire(), left: P.endAt ? +P.left().toFixed(1) : null }); };
   function hostTick(dt) {
@@ -199,7 +199,7 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
     // holding the button: prying the robot, building at the pad
     let noisy = null;
     for (const [id, h] of holds) {
-      const q = hunt.posOf(id); if (t - h.t > 1600 || !q || hunt.of(id).s !== 'free' || P.carrying(id) >= 0) { holds.delete(id); continue; }
+      const q = h.p || hunt.posOf(id); if (t - h.t > 1600 || !q || hunt.of(id).s !== 'free' || P.carrying(id) >= 0) { holds.delete(id); continue; }
       if (h.k === 'pry' && P.st.robot < 1) { const r = P.pos[BOARD]; if (flat(q, r[0], r[2]) < PART.reach + 3 && Math.abs(q.y - r[1]) < 6) { P.st.robot = Math.min(1, P.st.robot + dt / PART.pry); noisy = r; changed = true; if (P.st.robot >= 1) cast({ k: 'pried', by: id }); } }
       if (h.k === 'build' && flat(q, HOUSE.pad.x, HOUSE.pad.z) < PART.padR + 3 && inHub({ x: q.x, y: q.y + 0.5, z: q.z })) {
         const i = P.st.it.findIndex(x => x.s === 'hub'); if (i < 0) continue; const x = P.st.it[i];
@@ -267,7 +267,7 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
     }
     // the hold button: tell the host when it starts and stops, and keep reminding it while held
     const on = hold && input.down('grab') ? hold : null;
-    if (on !== P.holdOn || (on && (P.holdKeep -= dt) <= 0)) { P.holdOn = on; P.holdKeep = 0.6; net.send({ t: 'phold', k: on || hold || 'build', on: on ? 1 : 0, ...hunt.here() }); }
+    if (on !== P.holdOn || (on && now() - P.holdKeep > 500)) { P.holdOn = on; P.holdKeep = now(); net.send({ t: 'phold', k: on || hold || 'build', on: on ? 1 : 0, ...hunt.here() }); } // reminders on wall time: a slow machine still keeps its hold alive
     if (on && (P.soundT -= dt) <= 0) { P.soundT = 0.3; sfx('ratchet', 0.4); }
     if (note !== P.label) { P.label = note; P.note.textContent = note; P.note.classList.toggle('on', !!note); }
   };
