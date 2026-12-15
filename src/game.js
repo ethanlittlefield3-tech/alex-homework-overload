@@ -159,7 +159,8 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       // tint the toy's colormap a touch toward the player's color, so friends tell each other apart
       if (role === 'toy') obj.traverse(m => { if (m.isMesh) { m.material = m.material.clone(); m.material.color.lerp(new THREE.Color(p.color), 0.35); } });
       await renderer.compileAsync(obj, cam, scene); if (stale()) return; // shaders first, so walking in never hitches anyone's screen
-      look.add(obj); cap.visible = false; P.anim = animator(obj); P.anim.play(role === 'alex' ? 'Idle' : 'idle');
+      const body = new THREE.Group(); body.add(obj); look.add(body); P.body = body; // posture (leaning, squash on landing, crouch) goes on this, the model's own pose stays the clip's
+      cap.visible = false; P.anim = animator(obj); P.anim.play(role === 'alex' ? 'Idle' : 'idle');
     }).catch(e => console.warn('[game] model', e));
   }
   function addPlayer(p) {
@@ -405,11 +406,35 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
       if (P.id === net.myId) continue; const s = P.interp.sample(lerpP); if (!s) continue; P.s = s;
       P.g.position.set(s.x, s.y, s.z); P.g.rotation.y = s.yaw;
       if (!P.anim) continue;
-      const v = P.g.position.distanceTo(P.prev) / Math.max(dt, 1e-3), vy = (P.g.position.y - P.prev.y) / Math.max(dt, 1e-3); P.prev.copy(P.g.position);
-      P.spd += (v - P.spd) * Math.min(1, dt * 10);
+      const v = Math.hypot(P.g.position.x - P.prev.x, P.g.position.z - P.prev.z) / Math.max(dt, 1e-3), vy = (P.g.position.y - P.prev.y) / Math.max(dt, 1e-3); P.prev.copy(P.g.position);
+      P.spd += (v - P.spd) * Math.min(1, dt * 10); P.vy = (P.vy || 0) + (vy - (P.vy || 0)) * Math.min(1, dt * 12);
+      const turn = Math.atan2(Math.sin(s.yaw - (P.lastYaw ?? s.yaw)), Math.cos(s.yaw - (P.lastYaw ?? s.yaw))) / Math.max(dt, 1e-3); P.lastYaw = s.yaw;
+      const clampN = (x, a, b) => Math.max(a, Math.min(b, x)), ease = r => Math.min(1, dt * r);
+      let lean = 0, roll = 0, low = 1;
       if (P.role === 'alex' && P.act && (P.act.t -= dt) > 0) { P.anim.play(P.act.a, 0.12); P.anim.mixer.timeScale = P.act.s || 1; } // a grab, a stomp, a yell, a bite
-      else if (P.role === 'alex') { const moving = P.spd > 1.5, dash = P.dash && P.spd > 4; P.anim.play(dash ? 'Run' : P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle'); P.anim.mixer.timeScale = dash ? Math.max(0.6, P.spd / 30) : moving ? Math.min(1.5, P.spd / 17) : 1; }
-      else { const st = hunt.of(P.id).s; P.anim.play(st === 'held' ? 'fall' : P.down ? 'die' : P.frozen ? 'static' : Math.abs(vy) > 2.5 ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.5 ? 'walk' : 'idle', P.frozen ? 0.08 : 0.2, P.down); P.anim.mixer.timeScale = 1; }
+      else if (P.role === 'alex') {
+        const moving = P.spd > 1.5, dash = P.dash && P.spd > 4;
+        P.anim.play(dash ? 'Run' : P.crouch ? (moving ? 'Walk' : 'CrouchIdle') : moving ? 'Walk' : 'Idle', moving || dash ? 0.25 : 0.35);
+        P.anim.mixer.timeScale = dash ? clampN(P.spd / 22, 0.7, 1.3) : moving ? clampN(P.spd / 12, 0.6, 1.5) : 1; // feet keep pace with the ground
+        lean = dash ? 0.1 : moving ? 0.03 : 0; roll = clampN(-turn * 0.03, -0.06, 0.06) * Math.min(1, P.spd / 8);
+      } else {
+        const st = hunt.of(P.id).s, air = P.vy > 3.5 || P.vy < -6.5, towed = G.haul && G.haul.hitched(P.id);
+        const name = st === 'held' ? 'fall' : P.down ? 'die' : P.frozen ? 'static' : air ? 'jump' : P.spd > 6 ? 'sprint' : P.spd > 0.4 ? 'walk' : 'idle';
+        P.anim.play(name, P.frozen ? 0.08 : name === 'jump' ? 0.1 : 0.2, P.down);
+        P.anim.mixer.timeScale = name === 'walk' ? clampN(P.spd / 4.2, 0.55, 1.6) : name === 'sprint' ? clampN(P.spd / 7.6, 0.8, 1.4) : 1; // a sneak is a slow walk, not a skate
+        if (!P.frozen && !P.down && st === 'free') {
+          lean = Math.min(0.22, P.spd * 0.022) + (towed && P.spd > 0.5 ? 0.28 : 0); // lean into a run, and hard into the harness
+          roll = clampN(-turn * 0.05, -0.2, 0.2) * Math.min(1, P.spd / 5);           // and into the turns
+          if (P.crouch) low = 0.8;
+        }
+        if (P.wasAir && !air && (P.fallV || 0) < -6) P.squash = Math.min(1, -P.fallV / 14); // a landing squashes the toy for a moment
+        P.fallV = air ? Math.min(P.fallV || 0, P.vy) : 0; P.wasAir = air;
+      }
+      if (P.body) {
+        const B = P.body, sq = P.squash || 0; P.squash = Math.max(0, sq - dt * 5);
+        B.rotation.x += (-lean - B.rotation.x) * ease(10); B.rotation.z += (roll - B.rotation.z) * ease(8);
+        const sy = low * (1 - 0.22 * sq), sxz = 1 + 0.12 * sq; B.scale.y += (sy - B.scale.y) * ease(sq > 0 ? 30 : 12); B.scale.x += (sxz - B.scale.x) * ease(30); B.scale.z = B.scale.x;
+      }
       P.anim.update(dt);
     }
   }

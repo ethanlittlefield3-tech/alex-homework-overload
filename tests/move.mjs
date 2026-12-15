@@ -102,6 +102,13 @@ try {
     const up = await hold(['Space'], f => f.y > 55.3, null, 12);
     const on = await hold(['KeyD'], (f, a, G) => G.me.grounded && f.y > 54.9 && !G.climbing, null, 5); const f = await feet();
     ok('A toy climbs the ladder into the attic', up && on && /Attic/.test(f.room), `${f.room} y ${f.y.toFixed(1)}`); }
+  // ---- secrets: the cubby under the stairs, and a secret vent up out of the tunnels ----
+  { await put(2.4, 0.05, 3.1, FWD.px);
+    const inn = await hold(['KeyW'], (f, a, G) => (G.roomAt(f.x, f.y + 0.5, f.z) || [''])[0] === 'Under the stairs' && f.x > 6.5, null, 8); const f = await feet();
+    ok('A toy walks through the hole low in the banister into the secret cubby under the stairs', inn, `${f.room} x ${f.x.toFixed(1)}`); }
+  { await put(21, -1.95, 19, FWD.pz);
+    const out = await hold(['Space', 'KeyW'], (f, a, G) => G.me.grounded && f.y > -0.2 && !G.climbing, null, 8); const f = await feet();
+    ok('A toy hops up out of the secret vent by the kitchen island', out && /Kitchen/.test(f.room), `${f.room} y ${f.y.toFixed(1)}`); }
   await toy.screenshot({ path: 'tests/out/move-toy.png' });
   await toy.context().close();
 
@@ -125,7 +132,7 @@ try {
           const f = C.feet(); if (Math.hypot(tx - f.x, tz - f.z) > 0.4 || !settle()) continue; const g = C.feet(); if (g.y < -40) continue;
           const k = key(g.x, g.y, g.z); if (!seen.has(k)) { seen.set(k, [g.x, g.y, g.z]); q.push(k); } } }
       C.free(); const by = {};
-      for (const r of KIT.game.rooms) if (!/Tunnels|Outside|Attic/.test(r[1]) && r[0] !== 'The hideout') by[r[0]] = 0;
+      for (const r of KIT.game.rooms) if (!/Tunnels|Outside|Attic|Secret/.test(r[1]) && r[0] !== 'The hideout') by[r[0]] = 0;
       for (const [x, y, z] of seen.values()) { const r = KIT.game.roomAt(x, y + 0.5, z); if (r && by[r[0]] != null) by[r[0]]++; }
       return by;
     }, extra);

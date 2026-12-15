@@ -27,6 +27,7 @@ export const ROOMS = [
   ['Main room', 'Basement', -68, 68, -48, 48, Y.BF, Y.GS[0]],
   ['Living room', 'Ground floor', -68, -14, -48, 10, 0, 25],
   ['Dining room', 'Ground floor', -68, -14, 11.5, 48, 0, 25],
+  ['Under the stairs', 'Secret', 5, 12.5, -6.1, 25.4, -1, 6],
   ['Hall', 'Ground floor', -12.5, 12.5, -48, 48, 0, 25],
   ['Kitchen', 'Ground floor', 14, 68, 1.5, 48, 0, 25],
   ['Study', 'Ground floor', 14, 42, -48, 0, 0, 25],
@@ -56,6 +57,7 @@ export const SPOTS = {
   landing: { x: 40, z: 118, y: 0 },           // the landing spot in the yard
 };
 
+export const STAIR_HOLE = { z0: 2, z1: 4.2, h: 6 }; // the hole into the cubby under the stairs (hall side) and the cubby's height
 export const PANEL = { z0: 24.4, z1: 33.4, h: 10 }; // the hideout's loose wall panel (east wall, x -43.25)
 
 export function buildHouse({ scene, physics, tick, onProgress }) {
@@ -80,7 +82,7 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   };
   H.mats = M;
   for (const k of Object.keys(M)) if (/^p[A-Z]/.test(k) && !/pHub|pAttic|pGarage/.test(k)) M[k].userData.paint = true; // painted room walls get skirting, door frames and curtains
-  M.trim = flat(0xefe9dc); M.curtain = flat(0x8c3b3b, { side: THREE.DoubleSide }); M.rod = flat(0x3a2a20);
+  M.trim = flat(0xefe9dc); M.plate = flat(0xf7f4ee); M.curtain = flat(0x8c3b3b, { side: THREE.DoubleSide }); M.rod = flat(0x3a2a20);
 
   // a box with its texture tiled by size (1 repeat = 20 units), so long walls don't stretch
   const TILE = 20;
@@ -111,24 +113,27 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   }
   // a wall running along x at depth z0..z1, with openings [[x0, x1, y0, y1], ...]
   const wallX = (z0, z1, x0, x1, y0, y1, mat, holes = [], o = {}) => { cut(x0, x1, y0, y1, holes).forEach(([a, b, c, d]) => box(a, b, c, d, z0, z1, mat, o));
-    const side = o.side ?? (near(z0, Z0 + 0.6) ? 1 : near(z1, Z1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? z0 : z1, side, x0, x1, y0, holes, (a, b, c, d, f0, f1, m) => box(a, b, c, d, f0, f1, m, DECO)); };
+    const side = o.side ?? (near(z0, Z0 + 0.6) ? 1 : near(z1, Z1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? z0 : z1, side, x0, x1, y0, holes, (a, b, c, d, f0, f1, m) => box(a, b, c, d, f0, f1, m, DECO), y1); };
   // a wall running along z at x0..x1
   const wallZ = (x0, x1, z0, z1, y0, y1, mat, holes = [], o = {}) => { cut(z0, z1, y0, y1, holes).forEach(([a, b, c, d]) => box(x0, x1, c, d, a, b, mat, o));
-    const side = o.side ?? (near(x0, X0 + 0.6) ? 1 : near(x1, X1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? x0 : x1, side, z0, z1, y0, holes, (a, b, c, d, f0, f1, m) => box(f0, f1, c, d, a, b, m, DECO)); };
+    const side = o.side ?? (near(x0, X0 + 0.6) ? 1 : near(x1, X1 - 0.6) ? -1 : 0); if (mat.userData.paint && side) trim(side < 0 ? x0 : x1, side, z0, z1, y0, holes, (a, b, c, d, f0, f1, m) => box(f0, f1, c, d, a, b, m, DECO), y1); };
   // a wall that is one paint on one side and another on the other: two layers
   const wallX2 = (z, x0, x1, y0, y1, matN, matS, holes) => { wallX(z - 0.75, z, x0, x1, y0, y1, matS, holes, { side: -1 }); wallX(z, z + 0.75, x0, x1, y0, y1, matN, holes, { side: 1 }); };
   const wallZ2 = (x, z0, z1, y0, y1, matW, matE, holes) => { wallZ(x - 0.75, x, z0, z1, y0, y1, matW, holes, { side: -1 }); wallZ(x, x + 0.75, z0, z1, y0, y1, matE, holes, { side: 1 }); };
   // the trim on the room side of a painted wall: a skirting board, a frame round each doorway, a sill and curtains at each window.
   // `face` is where the wall's room side is, `side` which way it looks (+1 or -1); put(a0, a1, y0, y1, f0, f1) draws a box lying on it
   const near = (a, b) => Math.abs(a - b) < 1e-6, DECO = { collide: false, cast: false };
-  function trim(face, side, a0, a1, y0, holes, put) {
-    const draw = (p0, p1, yA, yB, deep, mat) => { const f0 = side < 0 ? face - deep : face, f1 = side < 0 ? face : face + deep; put(Math.max(a0, p0), Math.min(a1, p1), yA, yB, f0, f1, mat); };
+  function trim(face, side, a0, a1, y0, holes, put, y1) {
+    const draw = (p0, p1, yA, yB, deep, mat) => { const u = face + side * deep; put(Math.max(a0, p0), Math.min(a1, p1), yA, yB, Math.min(face, u), Math.max(face, u), mat); }; // deep < 0: into the wall (a window's bars)
     cut(a0, a1, y0, y0 + 1.3, holes).forEach(([p0, p1, c, d]) => draw(p0, p1, c, d, 0.14, M.trim));
     for (const [h0, h1, hy0, hy1] of holes) {
       if (near(hy0, y0) && hy1 - hy0 > 10) { draw(h0 - 0.7, h0, y0, hy1 + 0.7, 0.2, M.trim); draw(h1, h1 + 0.7, y0, hy1 + 0.7, 0.2, M.trim); draw(h0, h1, hy1, hy1 + 0.7, 0.2, M.trim); } // a doorway
       if (hy0 > y0 + 3) { draw(h0 - 0.6, h1 + 0.6, hy0 - 0.5, hy0, 0.7, M.trim); draw(h0 - 3, h1 + 3, hy1 + 1.2, hy1 + 1.6, 0.5, M.rod);                           // a window: sill, rod, two curtains
-        draw(h0 - 2.6, h0 + 1.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain); draw(h1 - 1.6, h1 + 2.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain); }
+        draw(h0 - 2.6, h0 + 1.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain); draw(h1 - 1.6, h1 + 2.6, hy0 - 0.5, hy1 + 1.4, 0.35, M.curtain);
+        const mid = (h0 + h1) / 2, my = (hy0 + hy1) / 2; draw(h0 - 0.3, h1 + 0.3, hy1, hy1 + 0.35, 0.3, M.trim); draw(mid - 0.18, mid + 0.18, hy0, hy1, -0.25, M.trim); draw(h0, h1, my - 0.15, my + 0.15, -0.25, M.trim); } // head, and the window's cross bars
+      if (near(hy0, y0) && hy1 - hy0 > 10 && h0 - 2.2 > a0) draw(h0 - 2.0, h0 - 1.2, y0 + 9, y0 + 10.3, 0.08, M.plate); // a light switch by each doorway
     }
+    if (y1 != null && y1 - y0 > 12) cut(a0, a1, y1 - 0.9, y1, holes).forEach(([p0, p1, c, d]) => { draw(p0, p1, c, d, 0.18, M.trim); draw(p0, p1, c + 0.3, d, 0.36, M.trim); }); // crown moulding, in two steps
   }
   const door = (a0, a1, y = 0, h = 21) => [a0, a1, y, y + h];
   const win = (a0, a1, y0, y1) => [a0, a1, y0, y1];
@@ -160,9 +165,12 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   // tunnels inside the ground-floor slab: from the hideout's shaft along the back, with vents into rooms
   const gTunnel = (x, z) =>
     inR(x, z, -64, 34, 44, 46) || inR(x, z, -30, -28, -40, 46) || inR(x, z, 20, 22, -40, 46);
-  const gVent = (x, z) => inR(x, z, -40, -38, 44, 46) || inR(x, z, 30, 32, 44, 46) || inR(x, z, -30, -28, -40, -38) || inR(x, z, 20, 22, -40, -38) || inR(x, z, 0, 2, 44, 46);
+  // secret vents (more ways in and out of the tunnels): under the study sofa, by the kitchen island, the dining room, and upstairs in ALEX's room, the bathroom and the playroom
+  const secretG = (x, z) => inR(x, z, 20, 22, -6, -4) || inR(x, z, 20, 22, 18, 20) || inR(x, z, -30, -28, 28, 30);
+  const secretU = (x, z) => inR(x, z, -30, -28, -18, -16) || inR(x, z, -30, -28, 22, 24) || inR(x, z, 20, 22, 20, 22);
+  const gVent = (x, z) => secretG(x, z) || inR(x, z, -40, -38, 44, 46) || inR(x, z, 30, 32, 44, 46) || inR(x, z, -30, -28, -40, -38) || inR(x, z, 20, 22, -40, -38) || inR(x, z, 0, 2, 44, 46);
   const uTunnel = (x, z) => inR(x, z, -64, 34, 44, 46) || inR(x, z, -30, -28, -40, 46) || inR(x, z, 20, 22, -40, 46);
-  const uVent = (x, z) => inR(x, z, -30, -28, -40, -38) || inR(x, z, 20, 22, -40, -38) || inR(x, z, 30, 32, 44, 46) || inR(x, z, 0, 2, 44, 46);
+  const uVent = (x, z) => secretU(x, z) || inR(x, z, -30, -28, -40, -38) || inR(x, z, 20, 22, -40, -38) || inR(x, z, 30, 32, 44, 46) || inR(x, z, 0, 2, 44, 46);
   const shaft = (x, z) => inR(x, z, -68, -64, 44, 48);   // the old dumbwaiter: hideout to bathroom
   const chute = (x, z) => inR(x, z, 8, 12, -48, -44);    // the laundry chute: upstairs hall to basement
   const floorMatG = (x, z) => x < -14 ? M.oak : x < 14 ? M.oak : z > 0 ? M.tile : x < 42 ? M.lino : M.tile;
@@ -246,8 +254,14 @@ export function buildHouse({ scene, physics, tick, onProgress }) {
   box(43.8, 46.2, 3.4, 3.6, 49.0, 50.0, M.metal, { collide: false }); H.catFlap = { x: 45, z: 49.5 };
   // up the stairs
   // (along the hall's east wall from z -14 up to z 27.6, clear of every doorway)
-  for (let i = 0; i < 16; i++) { const top = (i + 1) * (Y.UF / 16); box(5, 12.5, 0, top, -14 + i * 2.625, -14 + (i + 1) * 2.625, M.oak); }
-  box(4.3, 5, 0, U0lit, -14, 28, M.rail); // the banister wall
+  // the steps from the 4th to the 15th sit on a hollow: a secret cubby under the stairs, toys only, through a hole low in the banister wall
+  for (let i = 0; i < 16; i++) { const top = (i + 1) * (Y.UF / 16), hollow = i >= 3 && i <= 14; box(5, 12.5, hollow ? STAIR_HOLE.h : 0, top, -14 + i * 2.625, -14 + (i + 1) * 2.625, M.oak); }
+  box(4.3, 5, 0, U0lit, -14, STAIR_HOLE.z0, M.rail); box(4.3, 5, 0, U0lit, STAIR_HOLE.z1, 28, M.rail); box(4.3, 5, 2.2, U0lit, STAIR_HOLE.z0, STAIR_HOLE.z1, M.rail); // the banister wall, with the hole
+  { const k = -14 + 3 * 2.625, e = -14 + 15 * 2.625, H6 = STAIR_HOLE.h; // inside: dust, a lost sock, an old blanket and a stash of crayons (decor only)
+    box(5, 12.5, H6 - 0.1, H6, k, e, M.dark, { collide: false, cast: false });
+    box(9, 11.8, 0, 0.25, 6, 12, M.cloth, DECO); box(10.6, 11.8, 0, 1.4, 18, 20.5, M.wood); box(6.2, 7.6, 0, 0.5, 22, 23.2, M.fabric, DECO);
+    for (let j = 0; j < 5; j++) box(8 + j * 0.35, 8.2 + j * 0.35, 0, 0.12, 15, 16.6, [M.fabric, M.cloth, M.glow, M.metal, M.rail][j], DECO);
+    box(11.6, 12.4, 1.2, 1.6, 2, 3.6, M.glow, DECO); } // a little glow-stick, so the cubby is not pitch black
   // the shaft and chute pass through the ground floor as boxed-in corners (built above)
 
   // ---------- upstairs ----------

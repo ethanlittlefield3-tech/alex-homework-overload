@@ -158,7 +158,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   }
   // decoy toys: the same figures the players are, standing about the house, so a frozen player looks like one more of them
   function makeDecoys(seed) {
-    const rnd = rng((seed | 0) ^ 0x5eed), out = [], rooms = ROOMS.filter(r => !/hideout|walls|Attic|yard/i.test(r[0])), col = new THREE.Color();
+    const rnd = rng((seed | 0) ^ 0x5eed), out = [], rooms = ROOMS.filter(r => !/hideout|walls|Attic|yard/i.test(r[0]) && r[1] !== 'Secret'), col = new THREE.Color();
     for (let tries = 0; out.length < RULES.decoys && tries < 900; tries++) {
       const r = rooms[Math.floor(rnd() * rooms.length)], x = r[2] + 2.5 + rnd() * (r[3] - r[2] - 5), z = r[4] + 2.5 + rnd() * (r[5] - r[4] - 5), y0 = r[6] + 9.5;
       const hit = world.castRayAndGetNormal(new RAPIER.Ray({ x, y: y0, z }, { x: 0, y: -1, z: 0 }), 11, true, undefined, SEE, G.me ? G.me.col : undefined);
