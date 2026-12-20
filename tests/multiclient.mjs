@@ -40,6 +40,24 @@ const CLICK = { force: true, timeout: 30000 * SLOW };
 const kit = (page, fn, arg) => page.evaluate(fn, arg);
 const waitFor = async (page, fn, arg, ms = 90000) => { try { await page.waitForFunction(fn, arg, { timeout: ms * SLOW, polling: 200 }); return true; } catch { return false; } };
 
+// ----- zoom on a phone (see src/kit/nozoom.js) -----
+const zoomOf = p => p.evaluate(() => Math.round(document.documentElement.clientWidth / visualViewport.width * 100) / 100);
+// what fingers did reaches the page's own numbers with its next frame: wait for two of them, however slowly the machine draws
+const drawn = async p => { await p.waitForTimeout(350); await p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))))); };
+// a browser that ignores what the page asks for, as Safari does on an iPhone: no scale limits, no touch-action. Answers with the way back to the page's own settings
+const likeSafari = async p => {
+  await p.evaluate(() => { const m = document.querySelector('meta[name=viewport]'); window.__vp = m.content; m.content = 'width=device-width,initial-scale=1'; const s = document.createElement('style'); s.id = 'like-safari'; s.textContent = '*{touch-action:auto!important}'; document.head.appendChild(s); });
+  await drawn(p);
+  return async () => { await p.evaluate(() => { document.querySelector('meta[name=viewport]').content = window.__vp; document.getElementById('like-safari').remove(); }); await drawn(p); };
+};
+const touch = (cdp, type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts });
+// two real fingers on a line through x, y, from d0 to d1 px from the middle (apart, or together)
+const pinch = async (p, cdp, x, y, d0, d1) => {
+  const pts = d => [{ x: x - d, y, id: 1 }, { x: x + d, y, id: 2 }];
+  await touch(cdp, 'touchStart', pts(d0)); for (let i = 1; i <= 12; i++) { await touch(cdp, 'touchMove', pts(d0 + (d1 - d0) * i / 12)); await p.waitForTimeout(16); }
+  await touch(cdp, 'touchEnd', []); await drawn(p);
+};
+
 try {
   // ---- host and 6 friends ----
   const host = await open('host', `${BASE}&autohost=1&name=Host&code=${CODE}`);
@@ -131,6 +149,37 @@ try {
   const t1 = await own(phone);
   ok('The touch stick walks the toy', Math.hypot(t1[0] - t0[0], t1[1] - t0[1]) > 1, Math.hypot(t1[0] - t0[0], t1[1] - t0[1]).toFixed(2) + ' units');
   await phone.screenshot({ path: 'tests/out/phone.png' });
+
+  // ---- phone: no zoom by accident (src/kit/nozoom.js) ----
+  // Two thumbs are a pinch to a phone's browser, and an iPhone ignores what the page says about zooming. The test
+  // browser obeys the page, so the page's own settings are taken away for these checks and put back after them.
+  {
+    const own0 = await likeSafari(phone), yaw0 = await kit(phone, () => KIT.game.yaw), cv0 = await kit(phone, () => document.getElementById('cv').height);
+    await touch(cdp, 'touchStart', [{ x: 150, y: 300, id: 1 }]); await touch(cdp, 'touchStart', [{ x: 150, y: 300, id: 1 }, { x: 500, y: 150, id: 2 }]);
+    for (let i = 1; i <= 10; i++) { await touch(cdp, 'touchMove', [{ x: 150 - i * 6, y: 300, id: 1 }, { x: 500 + i * 10, y: 150, id: 2 }]); await phone.waitForTimeout(30); }
+    const both = await waitFor(phone, y => KIT.input._tmove.x < -0.5 && Math.abs(KIT.game.yaw - y) > 0.05, yaw0, 5000), was = await kit(phone, () => `stick ${KIT.input._tmove.x.toFixed(2)}, view ${KIT.game.yaw.toFixed(2)}`);
+    await touch(cdp, 'touchEnd', []); await drawn(phone);
+    ok('On a phone, the stick thumb and the look thumb moving apart do not zoom the game, and both keep working', both && (await zoomOf(phone)) === 1, `zoom ${await zoomOf(phone)}, ${was} (the view was ${yaw0.toFixed(2)})`);
+    for (let i = 0; i < 3 && (await zoomOf(phone)) > 1; i++) await pinch(phone, cdp, 430, 180, 150, 20); // (a page the check above found zoomed: back out first, so the next check stands by itself)
+    // zoomed anyway: a pinch the page never sees as touches
+    await kit(phone, () => { window.__fits = 0; addEventListener('resize', () => window.__fits++); });
+    await cdp.send('Input.synthesizePinchGesture', { x: 430, y: 180, scaleFactor: 2, relativeSpeed: 800 });
+    const bar = await waitFor(phone, () => { const b = document.getElementById('nk-unzoom'); return !!b && /Pinch two fingers together/.test(b.textContent); }, null, 5000), z1 = await zoomOf(phone);
+    for (let i = 0; i < 3 && (await zoomOf(phone)) > 1; i++) await pinch(phone, cdp, 430, 180, 150, 20);
+    ok('A game page that is zoomed anyway says how to get back, and steps aside so a pinch zooms it back out', bar && z1 > 1.5 && (await zoomOf(phone)) === 1 && await waitFor(phone, () => !document.getElementById('nk-unzoom'), null, 5000), `zoomed to ${z1}, then ${await zoomOf(phone)}`);
+    ok('...and then the picture is fitted to the window again', await waitFor(phone, () => window.__fits > 0, null, 5000) && (await kit(phone, () => document.getElementById('cv').height)) === cv0, `told to fit ${await kit(phone, () => window.__fits)} times, the canvas is ${await kit(phone, () => document.getElementById('cv').height)} px tall (it was ${cv0})`);
+    // two quick taps in one place are a double tap to the browser, and must still be two taps to the game, each counted once: a switch in Settings goes over and back
+    const sw0 = await kit(phone, async () => {
+      KIT.settings.open(); const t = document.querySelector('#nk-settings .nk-tog'); t.scrollIntoView({ block: 'center' }); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); // (on a phone held sideways the panel scrolls: bring the switch into view)
+      window.__taps = []; window.__tapped = e => window.__taps.push((e.target.className || e.target.tagName) + (e.isTrusted ? '' : ' (passed on by hand)')); document.addEventListener('click', window.__tapped, true);
+      const r = t.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), on: t.classList.contains('on') };
+    });
+    for (let i = 0; i < 2; i++) { await touch(cdp, 'touchStart', [{ x: sw0.x, y: sw0.y, id: 1 }]); await phone.waitForTimeout(40); await touch(cdp, 'touchEnd', []); await phone.waitForTimeout(70); }
+    const two = await waitFor(phone, () => window.__taps.length >= 2, null, 5000); await drawn(phone);
+    const taps = await kit(phone, () => { document.removeEventListener('click', window.__tapped, true); const on = document.querySelector('#nk-settings .nk-tog').classList.contains('on'); document.querySelector('#nk-settings [data-close]').click(); return { reached: window.__taps, on }; });
+    ok('Two quick taps in one place are two taps to the game: none is lost to a double tap, none counts twice, and nothing zooms', two && taps.reached.length === 2 && taps.reached.every(t => /nk-tog/.test(t)) && taps.on === sw0.on && (await zoomOf(phone)) === 1, `${JSON.stringify(taps.reached)}, the switch was ${sw0.on ? 'on' : 'off'}, went over and is ${taps.on ? 'on' : 'off'} again, zoom ${await zoomOf(phone)}`);
+    await own0();
+  }
 
   // ---- climbing: a toy holds jump inside the old dumbwaiter shaft and climbs ----
   await host.bringToFront();
