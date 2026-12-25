@@ -260,7 +260,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   G.begin = () => { if (!net.host) return; G.phase = 'play'; net.broadcast({ t: 'begin', roles: G.roles, level: G.level }); };
   function onBegin(roles, level) {
     if (level) useLevel(level); G.roles = roles; hidePick(); if (G.phase === 'play' && G.me) return; G.phase = 'play';
-    applyRoles(roles); spawn(roles.alex === net.myId ? 'alex' : 'toy'); hunt.onBegin();
+    applyRoles(roles); spawn(roles.alex === net.myId ? 'alex' : 'toy'); hunt.onBegin(); G.rayOk = false;
     input.wantLock = true; input.showTouch(true); hud.show(true); // the pointer locks on the next click (browsers only allow it on a gesture)
   }
 
@@ -322,14 +322,19 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
   let lastRoom = '';
 
   // ----- every frame -----
-  G.frame = dt => {
+  // show false: everything but the picture (a slow frame is made up in steps, and a hidden host steps without drawing)
+  G.frame = (dt, show = true) => {
     if (!G.running) return;
     if (!G.loaded) return; // the loading bar is up: nothing is drawn or moved until the house is whole
     G.t += dt;
     if (G.phase !== 'play' || !G.me) {
       const a = G.t * 0.05 + 2.4; cam.position.set(26 + Math.sin(a) * 150, 105, Math.cos(a) * 130); cam.lookAt(20, 12, 0); // inside the ring of neighbours' houses
-      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); haul.after(dt); draw(); return;
+      lampTick(dt); lightsTo(false, false, dt); drawOthers(dt); hunt.after(dt); haul.after(dt); if (show) draw(); return;
     }
+    // A ray finds nothing until the physics world has taken a step, and the first frame of a round is often shorter than
+    // one (always on a screen faster than 60 Hz). The host places the tricks, the parts and the decoy toys by ray in that
+    // very frame: so the world takes one step first. Nothing in it moves by itself.
+    if (!G.rayOk) { G.rayOk = true; world.step(); }
     // once a round is under way (the players and the decoy toys are built), everything that may show later gets its shaders
     // and pictures ready now, during ALEX's rant, so nothing stalls the first time it comes into view in a chase
     if (!G.warmDone) { G.warmT = (G.warmT || 0) + dt; if (G.warmT > 1.5 && (hunt.decoyGroup.children.length || G.warmT > 6)) { G.warmDone = true; prewarm(); } }
@@ -401,7 +406,7 @@ export function createGame({ renderer, physics, net, input, quality, hud, settin
     else if (alexP && alexP.s) { const s = alexP.s; E1.set(s.pitch, s.yaw, 0, 'YXZ'); V2.set(s.x, s.y + (alexP.crouch ? SIZE.alex.crouchEye : SIZE.alex.eye), s.z); torch = alexP.light; G.torch.position.copy(V2).add(V1.set(1.2, -1.5, -1).applyEuler(E1)); G.torchTarget.position.copy(V2).add(V1.set(0, 0, -20).applyEuler(E1)); }
     if (mode === 'gone') hunt.spectate(dt);
     hunt.after(dt); tricks.after(dt); parts.after(dt); haul.after(dt);
-    lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); draw();
+    lampTick(dt); lightsTo(torch, toy && mode !== 'gone', dt); if (show) draw();
   };
   async function prewarm() {
     if (TEST) return;

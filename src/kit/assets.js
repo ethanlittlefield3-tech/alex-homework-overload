@@ -20,7 +20,8 @@ const gltf = new GLTFLoader(), tex = new THREE.TextureLoader(), cache = new Map(
 const ready = (g, shadows = true) => { g.scene.traverse(o => { if (o.isMesh) { o.castShadow = shadows === true; o.receiveShadow = true; } }); g.scene.userData.clips = g.animations; return g.scene; };
 // a model, loaded once however often it is asked for. Returns a fresh copy each call (skinned meshes cloned properly)
 export async function model(url, { shadows = true } = {}) {
-  if (!cache.has(url)) cache.set(url, gltf.loadAsync(url).then(g => ready(g, shadows)));
+  // (a file that did not come is asked for again next time, not missing until the page is loaded again)
+  if (!cache.has(url)) { const p = gltf.loadAsync(url).then(g => ready(g, shadows)); p.catch(() => { if (cache.get(url) === p) cache.delete(url); }); cache.set(url, p); }
   const src = await cache.get(url), copy = cloneSkinned(src); copy.userData.clips = src.userData.clips; return copy;
 }
 // Load many models for a loading bar: onProgress(0..1). The files are fetched side by side but opened ONE at a time, and

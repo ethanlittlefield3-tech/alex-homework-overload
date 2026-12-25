@@ -138,7 +138,8 @@ export function createHaul({ G, scene, cam, physics, net, input, hud, hunt, part
   // ---------- everyone's side ----------
   H.onHost = m => {
     if (m.t === 'haul') {
-      const was = H.ph; H.ph = m.ph; H.hitch = m.hitch || []; H.solar = m.solar || 0;
+      // (the host keeps its own bar: read back from its own message, rounded to a thousandth fifteen times a second, the 75 seconds became 67 to 100 by the host's frame rate)
+      const was = H.ph; H.ph = m.ph; H.hitch = m.hitch || []; if (!net.host) H.solar = m.solar || 0;
       if (!net.host) { const [x, y, z, h, p, v] = m.tr; Object.assign(H.tr, { x, y, z, h, p, v }); }
       if (!H.show || Math.hypot(H.show.x - H.tr.x, H.show.z - H.tr.z) > 12) H.show = { ...H.tr };
       if (was !== 'haul' && H.ph === 'haul') H.panelT = Math.max(H.panelT, 0.001);
