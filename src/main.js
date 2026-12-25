@@ -66,17 +66,13 @@ document.addEventListener('pointerlockchange', () => { if (!document.pointerLock
   let last = performance.now();
   const frame = now => {
     requestAnimationFrame(frame);
-    // A slow frame is made up in steps of 50 ms at most and only the last is drawn. Counted as one step of 50 ms, a device
-    // under 20 pictures a second ran its own player, and on the host everything shared, in slow motion.
-    const el = Math.min(0.4, Math.max(0, (now - last) / 1000)); last = now;
-    const steps = Math.max(1, Math.ceil(el / 0.05)), dt = el / steps;
-    for (let k = 0; k < steps; k++) {
-      input.update(dt);
-      if (game.running) { if (input.pressed('pause')) setPause(pause.classList.contains('hide')); game.frame(dt, k === steps - 1); }
-      else if (k === steps - 1) renderer.clear();
-    }
-    if (game.running) quality.tick(Math.min(0.05, el), game.steady());
-    stats(el);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    input.update(dt);
+    if (game.running) {
+      if (input.pressed('pause')) setPause(pause.classList.contains('hide'));
+      quality.tick(dt, game.steady()); game.frame(dt);
+    } else renderer.clear();
+    stats(dt);
   };
   requestAnimationFrame(frame);
   // Keep the host's world running while its tab is hidden. Browsers pause animation frames there and slow this clock
