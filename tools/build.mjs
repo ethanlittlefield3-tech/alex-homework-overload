@@ -2,9 +2,11 @@
 // dist/index.html, and copy assets/ beside it. Usage: node tools/build.mjs [--dev]
 import * as esbuild from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync } from 'node:fs';
+import { check } from './remarks.mjs';
 const dev = process.argv.includes('--dev');
 const PAGES = [['src/main.js', 'src/shell.html', 'index.html'], ['src/viewer.js', 'src/viewer.html', 'viewer.html']];
 export async function build() {
+  const hid = check(); if (hid.length) throw new Error(`a remark hides code: the rest of its line does not run (see tools/remarks.mjs)\n  ${hid.join('\n  ')}`);
   const css = readFileSync('src/kit/ui.css', 'utf8') + (existsSync('src/game.css') ? '\n' + readFileSync('src/game.css', 'utf8') : ''); // the kit's look, then the game's own
   const title = (readFileSync('src/kit/config.js', 'utf8').match(/title:\s*'([^']+)'/) || [])[1] || 'Nunchuck Studios';
   mkdirSync('dist', { recursive: true }); let main = 0;

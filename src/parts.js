@@ -192,7 +192,7 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
           if (inHub({ x: x.x, y: x.y + 0.5, z: x.z })) { home(i, near); changed = true; }
         }
       } else {
-        if (keep.length !== x.by.length) { const last = x.by[0] && hunt.posOf(x.by[0]); if (last) drop(i, last, x.by[0]); else { x.s = 'down'; x.by = []; const r = reachAt(i); x.x = r[0]; x.y = r[1]; x.z = r[2]; } changed = true; return; }
+        if (keep.length !== x.by.length) { const last = x.by[0] && hunt.posOf(x.by[0]); if (last) drop(i, last, x.by[0]); else { const r = reachAt(i); /* (asked while it still counts as carried: put down first, it had no place, and the part was gone for the round) */ x.s = 'down'; x.by = []; x.x = r[0]; x.y = r[1]; x.z = r[2]; } changed = true; return; }
         const q = hunt.posOf(x.by[0]); if (i !== KEY && q && inHub({ x: q.x, y: q.y + 0.5, z: q.z })) { home(i, x.by); changed = true; }
       }
     });
@@ -204,13 +204,14 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
       if (h.k === 'build' && flat(q, HOUSE.pad.x, HOUSE.pad.z) < PART.padR + 3 && inHub({ x: q.x, y: q.y + 0.5, z: q.z })) {
         const i = P.st.it.findIndex(x => x.s === 'hub'); if (i < 0) continue; const x = P.st.it[i];
         x.b = Math.min(1, (x.b || 0) + dt / PART.build); noisy = [HOUSE.pad.x, Y.BF, HOUSE.pad.z]; changed = true;
-        if (x.b >= 1) { x.s = 'built'; P.st.credit[id] = (P.st.credit[id] || 0) + 1; cast({ k: 'built', i, by: id }); }
+        if (x.b >= 1) { x.s = 'built'; P.st.credit[id] = (P.st.credit[id] || 0) + 1; cast({ k: 'built', i, by: id, n: P.builtN() }); }
       }
     }
     if (noisy && (P.noiseT -= dt) <= 0) { P.noiseT = PART.noise; hunt.ping(noisy[0], noisy[1], noisy[2], 2); }
     if (changed && t - (P.pushed || 0) > 200) push(); else if (changed) P.dirty = true; else if (P.dirty && t - (P.pushed || 0) > 200) { P.dirty = false; push(); }
     // the sun comes up: the toys lose (a whole chopper is src/haul.js's business)
-    if (t > P.endAt) hunt.finish('sunrise');
+    // (not once the chopper is lifting off: the bar was full, the toys have won, and the six seconds of lift-off are only the picture of it)
+    if (t > P.endAt && !(G.haul && G.haul.ph === 'lift')) hunt.finish('sunrise');
   }
   P.rowStats = id => ({ Parts: P.st.credit[id] || 0 });
 
@@ -224,7 +225,7 @@ export function createParts({ G, scene, cam, physics, net, input, hud, hunt }) {
     const who = id => hunt.name(id), nm = i => PARTS[i] ? PARTS[i].name : '', toy = G.role === 'toy';
     if (m.k === 'take' && m.by === net.myId) sfx('click', 0.5);
     if (m.k === 'home') { sfx('home', toy ? 0.7 : 0.25); if (toy) hud.feed(`${m.by ? `<b>${who(m.by)}</b> brought` : 'Got'} the ${nm(m.i)} home`); }
-    if (m.k === 'built') { sfx('fit', toy ? 0.8 : 0.3); hud.feed(`The ${nm(m.i)} is on the chopper (${P.builtN()} of 8)`); }
+    if (m.k === 'built') { sfx('fit', toy ? 0.8 : 0.3); hud.feed(`The ${nm(m.i)} is on the chopper (${m.n || P.builtN()} of 8)`); }
     if (m.k === 'unplug') { sfx('unplug', 0.6); if (toy) hud.feed(`<b>${who(m.by)}</b> stopped the fan`); }
     if (m.k === 'unlock') { sfx('clunk', 0.6); if (toy) hud.feed(`<b>${who(m.by)}</b> unlocked the drawer`); }
     if (m.k === 'pried') { sfx('clunk', 0.6); if (toy) hud.feed(`<b>${who(m.by)}</b> pried the robot open`); }

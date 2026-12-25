@@ -35,14 +35,15 @@ addEventListener('resize', fit);
 
 // pause: Esc or the Menu button. The match keeps running for everyone else.
 const pause = document.getElementById('nk-pause');
-const setPause = on => { pause.classList.toggle('hide', !on); input.menu(on ? pause : null); input.enabled = !on; input.showTouch(!on); if (on) input.unlockPointer(); };
+const setPause = on => { pause.classList.toggle('hide', !on); input.menu(on ? pause : null); input.enabled = !on; input.showTouch(!on); if (on) input.unlockPointer(); else input.hush(); };
 document.getElementById('nk-resume').onclick = () => { setPause(false); input.lockPointer(); };
 document.getElementById('nk-psettings').onclick = () => settings.open(pause);
 document.getElementById('nk-quit').onclick = () => { net.leave(); location.href = location.pathname; };
 pause.addEventListener('nk-back', () => setPause(false));
 addEventListener('keydown', e => { if (e.code === 'Escape' && !pause.classList.contains('hide') && !document.getElementById('nk-settings')) setPause(false); }); pause.addEventListener('nk-menu', () => setPause(false));
 // leaving pointer lock with Esc pauses too (browsers swallow that Esc keypress)
-document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && game && game.running && input.device === 'kbm') setPause(true); });
+// (only while the game still wants the pointer: at the end of a round the game lets it go itself, and the pause menu opened under the results and stayed)
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && game && game.running && input.device === 'kbm' && input.wantLock) setPause(true); });
 
 (async () => {
   const [physics] = await Promise.all([createPhysics(), splash()]);
@@ -65,15 +66,26 @@ document.addEventListener('pointerlockchange', () => { if (!document.pointerLock
   let last = performance.now();
   const frame = now => {
     requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    input.update(dt);
-    if (game.running) {
-      if (input.pressed('pause')) setPause(pause.classList.contains('hide'));
-      quality.tick(dt, game.steady()); game.frame(dt);
-    } else renderer.clear();
-    stats(dt);
+    // A slow frame is made up in steps of 50 ms at most and only the last is drawn. Counted as one step of 50 ms, a device
+    // under 20 pictures a second ran its own player, and on the host everything shared, in slow motion.
+    const el = Math.min(0.4, Math.max(0, (now - last) / 1000)); last = now;
+    const steps = Math.max(1, Math.ceil(el / 0.05)), dt = el / steps;
+    for (let k = 0; k < steps; k++) {
+      input.update(dt);
+      if (game.running) { if (input.pressed('pause')) setPause(pause.classList.contains('hide')); game.frame(dt, k === steps - 1); }
+      else if (k === steps - 1) renderer.clear();
+    }
+    if (game.running) quality.tick(Math.min(0.05, el), game.steady());
+    stats(el);
   };
   requestAnimationFrame(frame);
-  // keep the host's world running while its tab is hidden (browsers pause animation frames there)
-  setInterval(() => { if (document.hidden && game.running && net.host) { input.update(0.1); game.frame(0.1); } }, 100);
+  // Keep the host's world running while its tab is hidden. Browsers pause animation frames there and slow this clock
+  // down to one tick a second, so the steps are made up from the time that really passed (the world ran at a tenth of
+  // its speed for everyone while the host looked at another tab). Nothing is drawn: nobody is looking.
+  let hid = performance.now();
+  setInterval(() => {
+    const now = performance.now(), gap = Math.min(1.5, (now - hid) / 1000); hid = now;
+    if (!(document.hidden && game.running && net.host)) return;
+    for (let n = Math.max(1, Math.round(gap / 0.05)); n-- > 0;) { input.update(0.05); game.frame(0.05, false); }
+  }, 100);
 })();

@@ -154,7 +154,8 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   H.onRoles = () => { if (!net.host) return; const id = heldId(); if (id && !alexId()) { H.st[id] = { s: 'free', k: H.st[id].k }; push(); } };
   function hostTick(dt) {
     const id = heldId(); if (id && performance.now() > H.holdEnd) /* by the clock, not by frames: a slow machine gives no longer */ { H.st[id] = { s: 'free', k: H.st[id].k }; cast({ k: 'slip', id }); push(); }
-    if (!H.decoySent && G.loaded && G.phase === 'play' && G.me) { H.decoySent = true; net.broadcast({ t: 'decoys', d: makeDecoys(G.seed) }); }
+    // (the places are found with rays, and the physics world answers none before its first step: on a screen faster than 60 Hz the round's first frame is shorter than a step, the list came back empty and was sent as it was, for good)
+    if (!H.decoySent && G.loaded && G.phase === 'play' && G.me) { const d = makeDecoys(G.seed); H.decoyTry = (H.decoyTry || 0) + 1; if (d.length || H.decoyTry >= 20) { H.decoySent = true; net.broadcast({ t: 'decoys', d }); } }
   }
   // decoy toys: the same figures the players are, standing about the house, so a frozen player looks like one more of them
   function makeDecoys(seed) {
@@ -186,7 +187,8 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
 
   // ---------- everyone's side ----------
   H.onHost = m => {
-    if (m.t === 'hunt') { const was = my(); H.st = m.st || {}; if (!net.host) H.headEnd = performance.now() + (m.head || 0) * 1000; if (m.head > 1 && !H.headSaid) headStart(); if (heldId()) H.heldAt = performance.now() - (RULES.hold - (m.hold || RULES.hold)) * 1000; mine(was, my()); return true; }
+    // (what I was is kept from the last message: the host changes its list in place before it sends it, so on the host "before" already was "after", and a host playing a toy was never put in the jar on its own machine)
+    if (m.t === 'hunt') { H.st = m.st || {}; const now = my(), was = H.mySeen || FREE; H.mySeen = now; if (!net.host) H.headEnd = performance.now() + (m.head || 0) * 1000; if (m.head > 1 && !H.headSaid) headStart(); if (heldId()) H.heldAt = performance.now() - (RULES.hold - (m.hold || RULES.hold)) * 1000; mine(was, now); return true; }
     if (m.t === 'decoys') { buildDecoys(m.d); return true; }
     if (m.t === 'fx') { fx(m); return true; }
     if (m.t === 'over') { over(m); return true; }
@@ -239,7 +241,7 @@ export function createHunt({ G, scene, cam, physics, net, input, hud, renderer, 
   H.reset = () => {
     if (H.note) { H.noteText = ''; H.note.classList.remove('on'); }
     H.stallEnd = 0; H.headEnd = 0; H.headSaid = false; H.dashBar = 1; H.dashLock = false; if (H.alsoReset) H.alsoReset();
-    H.st = {}; H.over = false; H.resc = {}; H.stamina = 1; H.frozen = false; H.stun = 0; H.twist = 0; H.eatT = 0; H.grabT = H.stompT = H.yellT = 0; H.marks.clear(); H.eating.clear(); H.watchId = null; H.holdEnd = 0;
+    H.st = {}; H.mySeen = null; H.over = false; H.resc = {}; H.stamina = 1; H.frozen = false; H.stun = 0; H.twist = 0; H.eatT = 0; H.grabT = H.stompT = H.yellT = 0; H.marks.clear(); H.eating.clear(); H.watchId = null; H.holdEnd = 0;
     for (const P of G.players.values()) if (P.id !== net.myId) P.g.visible = true;
     if (H.black) H.black.classList.remove('on'); if (showResults.close) showResults.close(); hud.timer(null); hud.prompt(null);
   };
